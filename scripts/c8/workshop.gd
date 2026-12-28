@@ -12,6 +12,9 @@ var levels: Dictionary = {}
 var spent := 0
 var purchases := 0
 var last_error := ""
+## Fase Oficina Arcade: 0.20 = itens 20% mais baratos. Outras fases: 0.
+## Definido pela partida a cada run; saves e catálogo não mudam.
+var discount_rate := 0.0
 
 func _init() -> void:
     begin_run()
@@ -37,7 +40,10 @@ func price(id: String) -> int:
     var item := definition(id)
     if item.is_empty() or rank(id) >= int(item["max"]):
         return -1
-    return int(item["price"]) * (rank(id) + 1)
+    var base := int(item["price"]) * (rank(id) + 1)
+    if discount_rate <= 0.0:
+        return base
+    return maxi(1, int(round(float(base) * (1.0 - discount_rate))))
 
 func available(run_earned: int, balance: int) -> int:
     return mini(maxi(0,run_earned - spent),maxi(0,balance))

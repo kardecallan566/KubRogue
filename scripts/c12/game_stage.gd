@@ -11,6 +11,7 @@ const VisualTheme = preload("res://scripts/c5/ui_skin.gd")
 const SkillCard = preload("res://scripts/c8/skill_card.gd")
 const SkillBadge = preload("res://scripts/c8/skill_badge.gd")
 const Workshop = preload("res://scripts/c8/workshop.gd")
+const PhaseCatalog = preload("res://scripts/fases/phase_catalog.gd")
 ## Explicit script dependency so 'godot .' works with a fresh .godot/ cache.
 ## The autoload is still registered as /root/KubeSession in project.godot.
 const ProgressScript = preload("res://scripts/c4/progress_service.gd")
@@ -117,6 +118,8 @@ var workshop_balance: Label
 var workshop_message: Label
 var workshop_rows: Dictionary = {}
 var workshop_open := false
+var phase: Dictionary = {}
+var phase_name_label: Label
 
 const SPAWN_POINTS := [
     Vector2(-4.4, -2.0), Vector2(-3.1, 1.7),
@@ -132,7 +135,7 @@ func _ready() -> void:
     challenge = get_node("/root/KubeChallenge") as ChallengeScript
     journal = get_node("/root/KubeJournal") as JournalScript
     history = get_node("/root/KubeHistory") as HistoryScript
-    _build_field()
+    phase = PhaseCatalog.selected()
     _build_light_and_camera()
     _build_hud()
     build = Build.new()
@@ -154,71 +157,43 @@ func _shake() -> void:
     if bool(progress.data["settings"].get("screen_shake", false)):
         shake_timer = shake_duration
 
-func _field_material(color: Color) -> StandardMaterial3D:
-    var mat := StandardMaterial3D.new()
-    mat.albedo_color = color
-    mat.roughness = 1.0
-    # Preserve the actual soft-green field in Compatibility/Forward+.
-    # Sun and ambient lighting were overexposing the grass in Windows.
-    mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-    return mat
-
-func _build_field() -> void:
-    var ground := MeshInstance3D.new()
-    ground.name = "JardimDosCubos_OpenGrass"
-    var plane := PlaneMesh.new()
-    plane.size = Vector2(90.0, 90.0)
-    ground.mesh = plane
-    ground.material_override = _field_material(Color("#a4cd8c"))
-    add_child(ground)
-    # 66 decorative tufts in one draw call rather than 66 MeshInstance3Ds.
-    # These have no collision and never interfere with clicking on cubes.
-    var rng := RandomNumberGenerator.new()
-    rng.seed = 1107
-    var patch_mesh := SphereMesh.new()
-    patch_mesh.radius = 0.20
-    patch_mesh.height = 0.032
-    var shared_material := StandardMaterial3D.new()
-    shared_material.albedo_color = Color.WHITE
-    shared_material.vertex_color_use_as_albedo = true
-    shared_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-    patch_mesh.material = shared_material
-    var multi := MultiMesh.new()
-    multi.transform_format = MultiMesh.TRANSFORM_3D
-    multi.use_colors = true
-    multi.mesh = patch_mesh
-    multi.instance_count = 66
-    for i in range(multi.instance_count):
-        var x := rng.randf_range(-9.0, 9.0)
-        var z := rng.randf_range(-6.5, 6.5)
-        if Vector2(x, z).length() < 1.5:
-            x += 2.8
-        var dim := rng.randf_range(0.45, 1.55)
-        var transform := Transform3D(Basis().scaled(Vector3(
-            dim, 1.0, dim * rng.randf_range(0.55, 1.3))),
-            Vector3(x, 0.014, z))
-        multi.set_instance_transform(i, transform)
-        multi.set_instance_color(i, Color("#b9dc9d") if i % 3 == 0 else Color("#8eb97b"))
-    var batching := MultiMeshInstance3D.new()
-    batching.name = "GrassBatch"
-    batching.multimesh = multi
-    add_child(batching)
+func _build_phase_backdrop() -> void:
+    var backdrop := MeshInstance3D.new()
+    backdrop.name = "PhaseBackground_" + String(phase.get("id", "jardim"))
+    var view := get_viewport().get_visible_rect().size
+    var aspect := view.x / view.y if view.y > 0.0 else 16.0 / 9.0
+    var quad := QuadMesh.new()
+    # Leve overscan para o tremor de câmera nunca revelar a borda.
+    quad.size = Vector2(camera.size * aspect * 1.04, camera.size * 1.04)
+    backdrop.mesh = quad
+    var material := StandardMaterial3D.new()
+    material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+    material.albedo_texture = PhaseCatalog.texture_for(String(phase.get("id", "jardim")))
+    var dim := float(phase.get("dim", 1.0))
+    material.albedo_color = Color(dim, dim, dim)
+    backdrop.material_override = material
+    backdrop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    add_child(backdrop)
+    var basis := camera.global_transform.basis
+    backdrop.global_transform = Transform3D(basis,
+        camera.position - basis.z * 18.0)
 
 func _build_light_and_camera() -> void:
     var world := WorldEnvironment.new()
     world.name = "SoftDaylight"
     var env := Environment.new()
     env.background_mode = Environment.BG_COLOR
-    env.background_color = Color("#a4cd8c")
+    env.background_color = Color(String(phase.get("bg_color", "#a4cd8c")))
     env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-    env.ambient_light_color = Color("#eef5e8")
-    env.ambient_light_energy = 0.85
+    env.ambient_light_color = Color(String(phase.get("ambient_color", "#eef5e8")))
+    env.ambient_light_energy = float(phase.get("ambient_energy", 0.85))
     world.environment = env
     add_child(world)
     var light := DirectionalLight3D.new()
     light.name = "SunnySoftLight"
     light.rotation_degrees = Vector3(-61, -32, 0)
-    light.light_energy = 1.05
+    light.light_color = Color(String(phase.get("light_color", "#ffffff")))
+    light.light_energy = float(phase.get("light_energy", 1.05))
     light.shadow_enabled = true
     add_child(light)
     camera = Camera3D.new()
@@ -229,6 +204,7 @@ func _build_light_and_camera() -> void:
     add_child(camera)
     camera.look_at(Vector3(0.0, 0.15, 0.0), Vector3.UP)
     camera.current = true
+    _build_phase_backdrop()
 
 
 func _add_label(parent: Node, value: String, size: int = 18) -> Label:
@@ -258,8 +234,10 @@ func _build_hud() -> void:
     title_label = _add_label(heading, "◈ KUBROGUE", 21)
     title_label.name = "Title"
     title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    var version := _add_label(heading, "◆ CUBE ARENA", 11)
+    var version := _add_label(heading, "◆ FASE %d · %s" % [
+        int(phase.get("number", 1)), String(phase.get("name", "Jardim Vivo")).to_upper()], 11)
     version.name = "Muted"
+    phase_name_label = version
     version.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
     mode_label = _add_label(content, "MODO NORMAL", 12)
     mode_label.name = "Muted"
@@ -1047,6 +1025,7 @@ func restart_run() -> void:
     director = WaveRules.new(build)
     build.reset(run_seed)
     workshop.begin_run()
+    workshop.discount_rate = PhaseCatalog.workshop_discount(String(phase.get("id", "jardim")))
     routes.begin_run(run_seed)
     fever.begin_run()
     final_record.clear()
@@ -1058,6 +1037,10 @@ func restart_run() -> void:
     _hide_workshop()
     director.stability_cap = progress.stability_max()
     director.start_run()
+    var phase_time := PhaseCatalog.wave_time_delta(String(phase.get("id", "jardim")))
+    if phase_time != 0.0:
+        director.time_left = maxf(8.0, director.time_left + phase_time)
+        director.wave_start_duration = director.time_left
     best_combo_in_run = 0
     offers_open = false
     advance_after_offers = false
@@ -1150,6 +1133,20 @@ func _spawn_one_if_possible() -> void:
         dark.roughness = 0.44
         for body in cube.body_nodes:
             body.material_override = dark
+    var shadow := MeshInstance3D.new()
+    shadow.name = "ContactShadow"
+    var shadow_mesh := SphereMesh.new()
+    shadow_mesh.radius = 0.78 if kind == "elite" else 0.62
+    shadow_mesh.height = 0.05
+    shadow.mesh = shadow_mesh
+    var shadow_material := StandardMaterial3D.new()
+    shadow_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+    shadow_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+    shadow_material.albedo_color = Color(0.05, 0.10, 0.05, 0.30)
+    shadow.material_override = shadow_material
+    shadow.position = Vector3(0.10, 0.02, 0.10)
+    shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    root.add_child(shadow)
     var ring := MeshInstance3D.new()
     ring.name = "TargetRing"
     var mesh := TorusMesh.new()
@@ -1352,7 +1349,8 @@ func solve_actor_move(id: int) -> void:
                 director.time_left + recovered)
         director.money_modifier = minf(1.5, build.money_bonus(combo_streak)
             + progress.coin_bonus() + workshop.coin_bonus()
-            + routes.coin_bonus(director.wave_index) + fever.coin_bonus())
+            + routes.coin_bonus(director.wave_index) + fever.coin_bonus()
+            + PhaseCatalog.coin_bonus(String(phase.get("id", "jardim"))))
         var reward: Dictionary = director.resolve_cube(id)
         if not reward.is_empty():
             item["awarded"] = true
@@ -1500,7 +1498,8 @@ func _start_next_wave() -> void:
         return
     _hide_routes()
     _hide_workshop()
-    var delta_time: float = workshop.next_wave_time() + routes.time_delta(director.wave_index)
+    var delta_time: float = workshop.next_wave_time() + routes.time_delta(director.wave_index) \
+        + PhaseCatalog.wave_time_delta(String(phase.get("id", "jardim")))
     director.time_left = maxf(8.0,director.time_left + delta_time)
     director.wave_start_duration = director.time_left
     var delta_stability: int = routes.stability_delta(director.wave_index)
@@ -1541,15 +1540,16 @@ func _update_hud() -> void:
     if director == null or wave_label == null:
         return
     if mode_label != null and challenge != null:
-        mode_label.text = challenge.current_label()
+        mode_label.text = challenge.current_label() + "  ·  " + String(phase.get("modifier", ""))
     wave_label.text = "ONDA %d / %d" % [
         maxi(1, director.wave_index + 1), director.waves.size()
     ]
     time_label.text = "%02d s%s" % [ceili(director.time_left), "  PAUSA" if paused else ""]
     if time_bar != null:
         var wave_time: float = float(director.definition().get("duration", 45.0))
-        time_bar.max_value = wave_time + build.time_bonus() + workshop.next_wave_time() + maxf(
-            0.0,routes.time_delta(director.wave_index))
+        time_bar.max_value = maxf(8.0, wave_time + build.time_bonus() + workshop.next_wave_time()
+            + maxf(0.0,routes.time_delta(director.wave_index))
+            + PhaseCatalog.wave_time_delta(String(phase.get("id", "jardim"))))
         time_bar.value = director.time_left
     stability_label.text = "ESTABILIDADE   %d / %d" % [director.stability, director.stability_cap]
     if stability_bar != null:
