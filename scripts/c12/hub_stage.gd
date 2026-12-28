@@ -5,6 +5,7 @@ const JournalScript = preload("res://scripts/c8/journal_service.gd")
 const ChallengeScript = preload("res://scripts/c6/challenge_service.gd")
 const VisualTheme = preload("res://scripts/c5/ui_skin.gd")
 const CubePreview = preload("res://scripts/c8/species_preview.gd")
+const PhaseCatalog = preload("res://scripts/fases/phase_catalog.gd")
 ## Explicit script dependency so 'godot .' works with a fresh .godot/ cache.
 ## The autoload is still registered as /root/KubeSession in project.godot.
 const ProgressScript = preload("res://scripts/c4/progress_service.gd")
@@ -26,6 +27,7 @@ var dialog_center: CenterContainer
 var modal_panel: PanelContainer
 var modal_scroll: ScrollContainer
 var dialog_box: VBoxContainer
+var phase_buttons: Dictionary = {}
 
 func _ready() -> void:
     set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -207,20 +209,20 @@ func _mode_card(parent: Node, icon: String, title: String,
         subtitle: String, detail: String, action: Callable, color: String) -> void:
     var card := PanelContainer.new()
     card.name = "Mode_%s" % ("Daily" if title.contains("DIA") else "Normal")
-    card.custom_minimum_size = Vector2(310,210)
+    card.custom_minimum_size = Vector2(310,168)
     card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     card.set_meta("skill_category","Controle" if title.contains("DIA") else "Moedas")
     parent.add_child(card)
     var column := VBoxContainer.new()
-    column.add_theme_constant_override("separation",9)
+    column.add_theme_constant_override("separation",6)
     card.add_child(column)
-    var mark := _label(column,icon,36)
+    var mark := _label(column,icon,28)
     mark.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     var head := _label(column,title,21)
     head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     var explanation := _label(column,subtitle,14)
     explanation.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    explanation.custom_minimum_size.y = 42
+    explanation.custom_minimum_size.y = 24
     var extra := _label(column,detail,12)
     extra.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     extra.name = "Muted"
@@ -228,23 +230,79 @@ func _mode_card(parent: Node, icon: String, title: String,
     play.set_meta("arcade_variant",color)
     play.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 
+func _phase_card(parent: Node, phase: Dictionary) -> void:
+    var id := String(phase["id"])
+    var card := PanelContainer.new()
+    card.name = "Phase_" + id
+    card.custom_minimum_size = Vector2(296, 232)
+    card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    card.set_meta("skill_category", "Moedas" if id == "crepusculo" else "Controle")
+    parent.add_child(card)
+    var column := VBoxContainer.new()
+    column.add_theme_constant_override("separation", 5)
+    card.add_child(column)
+    var thumb := TextureRect.new()
+    thumb.name = "PhaseThumb_" + id
+    thumb.texture = PhaseCatalog.texture_for(id)
+    thumb.custom_minimum_size = Vector2(264, 104)
+    thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+    thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+    thumb.clip_contents = true
+    thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    column.add_child(thumb)
+    var head := _label(column, "FASE %d · %s" % [
+        int(phase["number"]), String(phase["name"]).to_upper()], 17)
+    head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    var identity := _label(column, String(phase["identity"]), 13)
+    identity.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    var modifier := _label(column, String(phase["modifier"]), 12)
+    modifier.name = "Muted"
+    modifier.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    var choose := _button(column, "SELECIONAR", func(): _select_phase(id), 205)
+    choose.name = "PhaseSelect_" + id
+    phase_buttons[id] = choose
+
+func _refresh_phase_buttons() -> void:
+    for id in phase_buttons:
+        var btn: Button = phase_buttons[id]
+        var active: bool = String(id) == PhaseCatalog.selected_id
+        btn.text = "✦ SELECIONADA" if active else "SELECIONAR"
+        btn.set_meta("arcade_variant", "gold" if active else "teal")
+    if dialog_center != null:
+        VisualTheme.apply(dialog_center)
+
+func _select_phase(id: String) -> void:
+    if PhaseCatalog.select(id):
+        _refresh_phase_buttons()
+
 func _show_play_modes() -> void:
     _clear_modal()
-    _set_modal_dimensions(760,380)
-    var headline := _label(dialog_box,"ESCOLHA SEU MODO",25)
+    phase_buttons.clear()
+    _set_modal_dimensions(1020, 640)
+    var headline := _label(dialog_box, "ESCOLHA A FASE E O MODO", 25)
     headline.name = "Title"
     headline.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    var subtitle := _label(dialog_box,"O Jardim tem cinco ondas. Como deseja jogar hoje?",14)
+    var subtitle := _label(dialog_box,
+        "Três fases liberadas, cinco ondas em cada uma. A fase vale para os dois modos.", 14)
     subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    var phases := HBoxContainer.new()
+    phases.name = "PhaseCards"
+    phases.add_theme_constant_override("separation", 14)
+    dialog_box.add_child(phases)
+    for phase in PhaseCatalog.all():
+        _phase_card(phases, phase)
+    _refresh_phase_buttons()
     var choices := HBoxContainer.new()
     choices.name = "ModeCards"
-    choices.add_theme_constant_override("separation",14)
+    choices.add_theme_constant_override("separation", 14)
     dialog_box.add_child(choices)
     _mode_card(choices,"✦","MODO NORMAL","Cada partida é diferente.",
         "SEED ALEATÓRIA  ·  5 ONDAS",_play,"gold")
     var today: String = challenge.utc_day()
     _mode_card(choices,"◈","DESAFIO DO DIA","Uma seed por dia para superar seu recorde.",
         today+"  ·  RECORDES LOCAIS",_start_daily,"blue")
+    for mode_card in choices.get_children():
+        (mode_card as PanelContainer).custom_minimum_size.y = 168
     var back := _button(dialog_box,"VOLTAR",_close_modal,165)
     back.set_meta("compact",true)
     _open_modal()

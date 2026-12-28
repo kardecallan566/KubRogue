@@ -2,7 +2,19 @@
 
 **KubRogue** é um jogo single-player de ação roguelite arcade, em um campo gramado aberto em visão superior 2.5D com cubos 3D manipuláveis. A mão do jogador é controlada pelo mouse e "resolve" cubos coloridos por rotações válidas de suas camadas. Cada cubo completado concede moedas e experiência, enquanto ondas mais exigentes introduzem cubos maiores, variantes, escolhas de melhorias e decisões de risco.
 
-> **Estado do desenvolvimento:** C0–C11 integrados à `main`. C12 (medalhas/histórico) está no PR #13, aguardando avaliação visual; C13 (estatísticas recentes com filtros por modo) foi criado em branch dependente do C12, sem merge. CI e build Windows devem ser verificados antes da aprovação.
+> **Estado do desenvolvimento:** C0–C13 integrados à `main`. As três fases visuais (abaixo) estão na branch local `dev/fases-visuais`, aguardando avaliação visual antes de qualquer merge.
+
+## Fases visuais (branch `dev/fases-visuais`, em avaliação)
+
+Cada conceito aprovado virou uma fase jogável, todas liberadas nesta versão de teste. A seleção fica em **JOGAR** na hub (miniatura, nome e modificador) e vale para Modo Normal e Desafio do Dia, sem alterar saves nem histórico.
+
+| Fase | Cenário | Modificador |
+|---|---|---|
+| 1 · Jardim Vivo | Gramado ensolarado com flores | Equilibrada, regras atuais |
+| 2 · Oficina Arcade | Mesa de madeira e feltro verde | Oficina entre ondas 20% mais barata |
+| 3 · Crepúsculo Mágico | Jardim noturno com lanternas | +15% moedas por cubo, -5 s por onda |
+
+Fundos pintados em `assets/fases/*.jpg` (1600×900), lidos dos bytes crus como o cursor C5, para abrir num clone fresco antes do import do editor. Detalhes e checklist: [Fases visuais](docs/checkpoints/fases-visuais.md).
 
 ## Conceito em uma frase
 

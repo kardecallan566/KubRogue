@@ -38,6 +38,25 @@ func _run() -> void:
     check(game.save_ready and game.history==history,"game history linked to real autoload")
     check(game.fever_frame!=null and game.skill_slots!=null,
         "C10 Fever HUD and C8 skill icons remain")
+    check(game.hud_panel!=null and game.hud_panel.offset_top<=12
+        and game.hud_panel.offset_bottom<=72,
+        "slim HUD lives in the top strip, field is free")
+    check(game.details_panel!=null and not game.details_panel.visible
+        and game.details_button!=null,
+        "details start hidden behind the info button")
+    game._toggle_details()
+    check(game.details_panel.visible
+        and game.details_label.text.contains("Recompensas")
+        and game.contract_label.text.contains("CONTRATOS"),
+        "details panel shows contracts and rewards table")
+    game._toggle_details()
+    check(not game.details_panel.visible,"details panel closes again")
+    check(game.bank_label.text.contains("MOEDAS")
+        and not game.bank_label.text.contains("LIVRES NA RUN")
+        and game.coins_sub_label.text.contains("oficina"),
+        "coins pill names the workshop-spendable amount clearly")
+    check(game.pause_button.text=="⏸" and game.xp_bar!=null,
+        "icon pause button and XP bar in top HUD")
     check(game.routes!=null and game.workshop!=null,
         "C9 routes and C8 workshop remain")
     check(not game.medal_panel.visible,"medals hidden during live wave")
