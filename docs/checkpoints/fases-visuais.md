@@ -21,13 +21,24 @@ versão de teste (desbloqueio progressivo fica para depois):
   sessão; nenhum save, histórico ou carteira é alterado ou migrado.
 - Na partida, o fundo pintado da fase substitui o gramado procedural e as
   manchas: quad 3D atrás dos cubos, alinhado à câmera ortográfica, com
-  sombra de contato sob cada cubo. Cubos 3D reais, mão, spawn, HUD e regras
-  permanecem; nome e modificador da fase aparecem na HUD.
+  sombra de contato sob cada cubo. Cubos 3D reais, mão, spawn e regras
+  permanecem; nome curto da fase aparece na HUD.
 - Luz ambiente e cor de fundo mudam por fase (Crepúsculo mais frio) sem
   lavar as cores dos adesivos.
 - Fundos em `assets/fases/*.jpg` (1600×900) são lidos dos bytes crus, como
   o cursor C5, para o jogo abrir num clone fresco antes do import do
   editor; o preset Windows inclui `assets/fases/*.jpg`.
+
+## HUD enxuta no topo
+
+- O painel lateral de texto saiu: pílulas no topo com onda/tempo,
+  estabilidade, combo/fever, moedas (saldo + livres p/ oficina), NV/XP e
+  fase, mais botões de ícone ⓘ ⏸ ↻ ⌂. O campo inteiro fica pros cubos e o
+  spawn evita a faixa do topo (e o painel de detalhes quando aberto).
+- Atrás do ⓘ: modo, seed, fase + modificador, contratos com progresso e
+  recompensa, cubos da onda, combo/poderes e tabela de recompensas.
+  Habilidades ativas viram ícones no canto inferior esquerdo (some quando
+  não há nenhuma); alvo em foco, rota ativa e mensagens são chips discretos.
 
 ## Testes
 
@@ -39,5 +50,5 @@ versão de teste (desbloqueio progressivo fica para depois):
 ## Pendente
 
 - Avaliação visual do usuário pelos prints antes de merge.
-- Desbloqueio progressivo das fases, celular/touch e HUD enxuta no topo
-  são fases posteriores do plano.
+- Desbloqueio progressivo das fases e celular/touch são fases posteriores
+  do plano.
