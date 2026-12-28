@@ -60,7 +60,7 @@ func _normalize(entry: Dictionary) -> Dictionary:
         "date":date if mode == "daily" else "",
         "seed":_number(entry.get("seed",0),2147483647),
         "finished_at":stamp,
-        "wave":_number(entry.get("wave",0),5),
+        "wave":_number(entry.get("wave",0),10),
         "cubes":_number(entry.get("cubes",0),1000),
         "coins":_number(entry.get("coins",0),10000000),
         "xp":_number(entry.get("xp",0),1000000),
@@ -79,9 +79,10 @@ static func medal_for(run: Dictionary) -> String:
     var stability := int(run.get("stability",0))
     var contracts := int(run.get("contracts",0))
     var combo := int(run.get("combo",0))
-    if stability >= 70 and contracts >= 2 and combo >= 4:
+    # Pacote 1: run duas vezes mais longa; sarrafo de estabilidade ajustado.
+    if stability >= 60 and contracts >= 2 and combo >= 4:
         return "gold"
-    if stability >= 35:
+    if stability >= 30:
         return "silver"
     return "bronze"
 

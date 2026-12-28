@@ -133,7 +133,7 @@ func _build_ui() -> void:
     var gap := HSeparator.new()
     gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
     column.add_child(gap)
-    feedback_label = _label(column, "✦ COMBO FEVER · OFICINA · ROTAS DO JARDIM ✦", 13)
+    feedback_label = _label(column, "✦ 10 ONDAS · 2 ATOS · EVENTOS · CHEFES ✦", 13)
     feedback_label.name = "Muted"
     feedback_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     var main_actions := VBoxContainer.new()
@@ -182,12 +182,12 @@ func _refresh() -> void:
         return
     wallet_label.text = "%d MOEDAS" % session.balance()
     var rec: Dictionary = session.data["records"]
-    records_label.text = "Onda %d/5    ·    Cubos %d    ·    Combo %d" % [
+    records_label.text = "Onda %d/10    ·    Cubos %d    ·    Combo %d" % [
         rec["best_wave"], rec["best_solved"], rec["best_combo"]
     ]
     var date_text := challenge.utc_day()
     var record: Dictionary = challenge.record_for(date_text)
-    daily_label.text = "DESAFIO %s  ·  MELHOR ONDA %d/5  ·  %d TENTATIVAS" % [
+    daily_label.text = "DESAFIO %s  ·  MELHOR ONDA %d/10  ·  %d TENTATIVAS" % [
         date_text, int(record["best_wave"]), int(record["attempts"])
     ]
     collection_label.text = "BESTIÁRIO %d / 7 TIPOS DESCOBERTOS" % journal.discovery_total()
@@ -297,7 +297,7 @@ func _show_play_modes() -> void:
     headline.name = "Title"
     headline.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     var subtitle := _label(dialog_box,
-        "Três fases liberadas, cinco ondas em cada uma. A fase vale para os dois modos.", 14)
+        "Três fases liberadas, dez ondas em dois atos em cada uma. A fase vale para os dois modos.", 14)
     subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     var phases := HBoxContainer.new()
     phases.name = "PhaseCards"
@@ -311,10 +311,10 @@ func _show_play_modes() -> void:
     choices.add_theme_constant_override("separation", 14)
     dialog_box.add_child(choices)
     _mode_card(choices,"✦","MODO NORMAL","Cada partida é diferente.",
-        "SEED ALEATÓRIA  ·  5 ONDAS",_play,"gold")
+        "SEED ALEATÓRIA  ·  10 ONDAS · 2 ATOS",_play,"gold")
     var today: String = challenge.utc_day()
     _mode_card(choices,"◈","DESAFIO DO DIA","Uma seed por dia para superar seu recorde.",
-        today+"  ·  RECORDES LOCAIS",_start_daily,"blue")
+        today+"  ·  10 ONDAS  ·  RECORDES LOCAIS",_start_daily,"blue")
     for mode_card in choices.get_children():
         (mode_card as PanelContainer).custom_minimum_size.y = 168
     var back := _button(dialog_box,"VOLTAR",_close_modal,165)
@@ -347,10 +347,10 @@ func _show_tutorial(start_after: bool) -> void:
     _label(dialog_box, "COMO JOGAR  ·  KUBROGUE", 27)
     _label(dialog_box, "1. Leve o cursor em forma de mão sobre um cubo colorido. Clique ou segure para girar camadas de verdade.", 18)
     _label(dialog_box, "2. Cubos resolvidos concedem moedas permanentes e XP da partida. Novos tipos exigem mais giros.", 18)
-    _label(dialog_box, "3. A cada nível, escolha uma entre três habilidades. Resolva cinco ondas e a elite 3×3 antes do fim do tempo.", 18)
-    _label(dialog_box, "4. Resolva cinco ondas antes que o tempo acabe. Evolua apenas durante a partida, escolhendo cartas de habilidade.", 18)
+    _label(dialog_box, "3. A partida tem dez ondas em dois atos: mini-chefe Elite 3×3 na onda 5 e chefe final Titã 5×5 + Elite na onda 10. Chefes são obrigatórios!", 18)
+    _label(dialog_box, "4. Fique ativo: o Dourado foge do cursor (clique para travar), o Blindado tem escudo de 3 cliques, pontos fracos valem moedas e eventos mudam a onda.", 18)
     _label(dialog_box, "5. Resolva 4 cubos em sequência para ativar FEVER: +20% moedas e até +6 segundos de bônus por onda. Cartas e pausas congelam o relógio do Fever.", 18)
-    _label(dialog_box, "6. Complete contratos, visite a Oficina e escolha rotas entre ondas para fortalecer a partida.", 18)
+    _label(dialog_box, "6. Complete contratos, visite a Oficina e escolha rotas entre ondas. No Ato 2, Mestre e Titã se dividem em cubinhos!", 18)
     if start_after:
         _button(dialog_box, "ENTENDI — COMEÇAR PARTIDA", _finish_tutorial_and_play, 420)
     else:
@@ -481,7 +481,7 @@ func _history_card(parent: Node, item: Dictionary) -> void:
     var top := _label(body,HistoryScript.medal_title(medal),16)
     top.name = "Title"
     var mode: String = "DESAFIO DO DIA " + String(item["date"]) if String(item["mode"]) == "daily" else "MODO NORMAL"
-    _label(body,"%s    ·    ONDA %d/5" % [mode,int(item["wave"])],13)
+    _label(body,"%s    ·    ONDA %d/10" % [mode,int(item["wave"])],13)
     _label(body,"%d cubos  ·  +%d moedas  ·  %d XP" % [
         int(item["cubes"]),int(item["coins"]),int(item["xp"])],14)
     _label(body,"COMBO x%d  ·  %d FEVER  ·  %d CONTRATOS" % [

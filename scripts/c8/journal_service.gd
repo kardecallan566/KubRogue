@@ -11,14 +11,14 @@ const CATALOG := [
     {"id":"reinforced", "name":"Reforçado 2×2", "dimension":2, "coins":18, "detail":"Exige mais movimentos", "rarity":"INCOMUM"},
     {"id":"golden", "name":"Dourado 2×2", "dimension":2, "coins":32, "detail":"Recompensa valiosa", "rarity":"RARO"},
     {"id":"armored", "name":"Blindado 2×2", "dimension":2, "coins":30, "detail":"Resistente a giros rápidos", "rarity":"RARO"},
-    {"id":"elite", "name":"Elite 3×3", "dimension":3, "coins":80, "detail":"Chefe da quinta onda", "rarity":"ÉPICO"},
+    {"id":"elite", "name":"Elite 3×3", "dimension":3, "coins":80, "detail":"Mini-chefe da onda 5 · parceira do Titã na onda 10", "rarity":"ÉPICO"},
     {"id":"master4", "name":"Mestre 4×4", "dimension":4, "coins":68, "detail":"Camadas internas desafiadoras", "rarity":"ÉPICO"},
     {"id":"master5", "name":"Titã 5×5", "dimension":5, "coins":110, "detail":"O maior desafio do Jardim", "rarity":"LENDÁRIO"}
 ]
 const CONTRACTS := [
-    {"id":"solvers", "title":"Primeiros passos", "detail":"Resolva 4 cubos", "goal":4, "reward":20},
-    {"id":"specialist", "title":"Caçador de raros", "detail":"Resolva 2 cubos especiais", "goal":2, "reward":35},
-    {"id":"architect", "title":"Mestre das camadas", "detail":"Resolva um 4×4 ou 5×5", "goal":1, "reward":60}
+    {"id":"solvers", "title":"Primeiros passos", "detail":"Resolva 12 cubos", "goal":12, "reward":50},
+    {"id":"specialist", "title":"Caçador de raros", "detail":"Resolva 6 cubos especiais", "goal":6, "reward":80},
+    {"id":"architect", "title":"Mestre das camadas", "detail":"Resolva dois cubos 4×4 ou 5×5", "goal":2, "reward":120}
 ]
 var store: Store
 var counts: Dictionary = {}

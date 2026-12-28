@@ -44,7 +44,7 @@ func configure(adapter: Store) -> void:
             records[key] = {
                 "attempts": _clamp_count(value.get("attempts", 0), 1000000),
                 "wins": _clamp_count(value.get("wins", 0), 1000000),
-                "best_wave": _clamp_count(value.get("best_wave", 0), 5),
+                "best_wave": _clamp_count(value.get("best_wave", 0), 10),
                 "best_cubes": _clamp_count(value.get("best_cubes", 0), 1000000)
             }
     active_mode = "normal"
@@ -119,7 +119,7 @@ func record_result(wave: int, cubes: int, victory: bool) -> bool:
     }).duplicate(true)
     current["attempts"] = mini(1000000, int(current["attempts"]) + 1)
     current["wins"] = mini(1000000, int(current["wins"]) + (1 if victory else 0))
-    current["best_wave"] = maxi(int(current["best_wave"]), clampi(wave, 0, 5))
+    current["best_wave"] = maxi(int(current["best_wave"]), clampi(wave, 0, 10))
     current["best_cubes"] = maxi(int(current["best_cubes"]), clampi(cubes, 0, 1000000))
     var next := records.duplicate(true)
     next[active_date] = current

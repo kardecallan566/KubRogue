@@ -24,6 +24,7 @@ const CubeBase = preload("res://scripts/visual/cube_3x3.gd")
 const CubeVisual = preload("res://scripts/visual/cube_2x2.gd")
 const LargeCubeVisual = preload("res://scripts/visual/cube_nxn.gd")
 const HandCursor = preload("res://scripts/c5/hand_cursor_sprite.gd")
+const Mechanics = preload("res://scripts/pacote1/active_mechanics.gd")
 const ACTION_INTERVAL := 0.34
 const ROTATION_DURATION := 0.26
 const TARGET_RADIUS := 0.95
@@ -132,6 +133,29 @@ var target_panel: PanelContainer
 var route_panel: PanelContainer
 var hud_pills: Array = []
 var hud_buttons: Array = []
+# Pacote 1: mecanicas ativas, eventos e juice.
+var banner_panel: PanelContainer
+var banner_title: Label
+var banner_detail: Label
+var banner_tween: Tween
+var eclipse_dim: ColorRect
+var fever_border: PanelContainer
+var event_scheduler: Mechanics.EventScheduler
+var current_event := ""
+var giant_timer := -1.0
+var gust_clock := 0.0
+var gust_direction := 1.0
+var rain_clock := 0.0
+var rain_coins: Array[Dictionary] = []
+var bonus_seq := 0
+var weak_timer := 0.0
+var weak_target_id := -1
+var weak_until := 0.0
+var weak_marker: MeshInstance3D
+var seen_hints: Dictionary = {}
+var mouse_was_pressed := false
+var trail_ghosts: Array[Dictionary] = []
+var mechanics_rng := RandomNumberGenerator.new()
 
 const SPAWN_POINTS := [
     Vector2(-4.4, -2.0), Vector2(-3.1, 1.7),
@@ -168,6 +192,322 @@ func _spark(world: Vector3, kind: String, caption: String = "") -> void:
 func _shake() -> void:
     if bool(progress.data["settings"].get("screen_shake", false)):
         shake_timer = shake_duration
+
+func _reduced_particles() -> bool:
+    return effects != null and effects.reduced()
+
+func _show_banner(title: String, detail: String = "", seconds: float = 2.4) -> void:
+    if banner_panel == null:
+        return
+    banner_title.text = title
+    banner_detail.text = detail
+    banner_detail.visible = not detail.is_empty()
+    banner_panel.visible = true
+    banner_panel.modulate.a = 1.0
+    banner_panel.pivot_offset = Vector2(330, 40)
+    if banner_tween != null and banner_tween.is_valid():
+        banner_tween.kill()
+    banner_panel.scale = Vector2(0.72, 0.72)
+    banner_tween = create_tween()
+    banner_tween.tween_property(banner_panel, "scale", Vector2.ONE, 0.38) \
+        .set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+    banner_tween.tween_interval(seconds)
+    banner_tween.tween_property(banner_panel, "modulate:a", 0.0, 0.45)
+    banner_tween.tween_callback(func() -> void: banner_panel.visible = false)
+
+func _hint(key: String, text: String) -> void:
+    if seen_hints.has(key):
+        return
+    seen_hints[key] = true
+    message_label.text = "💡 " + text
+    _sound("tap")
+
+func _wave_banner() -> void:
+    var wave_number := director.wave_index + 1
+    if wave_number == 5:
+        _show_banner("⚔ MINI-CHEFE!", "Onda 5/10 · Resolva a Elite 3×3 para abrir o Ato 2.")
+    elif wave_number == 10:
+        _show_banner("⚔ CHEFE FINAL!", "Onda 10/10 · Titã 5×5 e Elite 3×3: resolva os dois!")
+    elif not current_event.is_empty():
+        var info: Dictionary = Mechanics.EVENT_INFO[current_event]
+        _show_banner("✦ " + String(info["title"]),
+            "Onda %d/10 · %s" % [wave_number, String(info["detail"])])
+    elif wave_number == 6:
+        _show_banner("ATO 2 — ONDA 6/10", "Pressão total: cubos grandes se dividem ao resolver!")
+    else:
+        _show_banner("ONDA %d/10" % wave_number,
+            "Ato 1 · Conheça os cubos do Jardim." if wave_number <= 4 else "Ato 2 · Segure a estabilidade!")
+
+func _start_wave_effects() -> void:
+    current_event = event_scheduler.event_for(director.wave_index) \
+        if event_scheduler != null else ""
+    if eclipse_dim != null:
+        eclipse_dim.visible = current_event == "eclipse"
+    gust_clock = 0.0
+    gust_direction = 1.0 if mechanics_rng.randf() < 0.5 else -1.0
+    rain_clock = 0.0
+    giant_timer = 2.5 if current_event == "gigante" else -1.0
+    weak_timer = 6.0
+    _clear_weak_point()
+    _wave_banner()
+
+func _clear_weak_point() -> void:
+    weak_target_id = -1
+    if weak_marker != null and is_instance_valid(weak_marker):
+        weak_marker.queue_free()
+    weak_marker = null
+
+func _credit_bonus(amount: int, id_base: int) -> bool:
+    bonus_seq += 1
+    var bonus_id := id_base + bonus_seq
+    if progress.credit_cube(bonus_id, amount):
+        director.wallet.coins += amount
+        return true
+    pending_credits[bonus_id] = amount
+    message_label.text = "Falha ao salvar +%d moedas. Use 'Tentar salvar'." % amount
+    return false
+
+func _collect_weak_point() -> void:
+    if weak_target_id < 0 or not actors.has(weak_target_id):
+        return
+    var item: Dictionary = actors[weak_target_id]
+    var root: Node3D = item["root"]
+    _clear_weak_point()
+    weak_timer = 0.0
+    if _credit_bonus(Mechanics.WEAK_POINT_COINS, 6000):
+        _sound("coins")
+        _spark(root.position + Vector3(0, 1.2, 0), "coins",
+            "PONTO FRACO +%d" % Mechanics.WEAK_POINT_COINS)
+        message_label.text = "Ponto fraco atingido! +%d moedas." % Mechanics.WEAK_POINT_COINS
+        _fly_coins(root.position)
+    _update_hud()
+
+func _fly_coins(world: Vector3) -> void:
+    if _reduced_particles() or camera == null or bank_label == null:
+        return
+    var start := camera.unproject_position(world + Vector3(0, 0.8, 0))
+    var target := bank_label.get_global_rect().get_center()
+    for n in range(5):
+        var coin := Label.new()
+        coin.text = "✦"
+        coin.add_theme_font_size_override("font_size", 20)
+        coin.add_theme_color_override("font_color", Color("#f4b63f"))
+        coin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+        coin.position = start + Vector2(randf_range(-26, 26), randf_range(-14, 14))
+        effects.add_child(coin)
+        var tween := create_tween().set_parallel(true)
+        tween.tween_property(coin, "position", target, 0.62 + 0.07 * n) \
+            .set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+        tween.tween_property(coin, "modulate:a", 0.25, 0.62 + 0.07 * n)
+        tween.chain().tween_callback(coin.queue_free)
+
+func _spawn_rain_coin() -> void:
+    var root := Node3D.new()
+    root.name = "RainCoin"
+    var point := Vector2(mechanics_rng.randf_range(-4.2, 4.2),
+        mechanics_rng.randf_range(-2.1, 2.1))
+    root.position = Vector3(point.x, 2.4, point.y)
+    add_child(root)
+    var disc := MeshInstance3D.new()
+    var mesh := CylinderMesh.new()
+    mesh.top_radius = 0.30
+    mesh.bottom_radius = 0.30
+    mesh.height = 0.08
+    disc.mesh = mesh
+    var material := StandardMaterial3D.new()
+    material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+    material.albedo_color = Color("#ffc93f")
+    material.emission_enabled = true
+    material.emission = Color("#ff9d2e")
+    material.emission_energy_multiplier = 0.7
+    disc.material_override = material
+    disc.rotation_degrees = Vector3(72, 0, 0)
+    root.add_child(disc)
+    var sign := Label3D.new()
+    sign.text = "+%d" % Mechanics.RAIN_COIN_VALUE
+    sign.font_size = 30
+    sign.pixel_size = 0.007
+    sign.position = Vector3(0, 0.42, 0)
+    sign.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+    sign.modulate = Color("#ffe9a8")
+    sign.outline_modulate = Color("#5a3a08")
+    sign.outline_size = 7
+    root.add_child(sign)
+    rain_coins.append({"root": root, "age": 0.0})
+
+func _clear_rain_coins() -> void:
+    for coin in rain_coins:
+        var root: Node3D = coin["root"]
+        if is_instance_valid(root):
+            root.queue_free()
+    rain_coins.clear()
+
+func _tick_mechanics(delta: float, ground: Variant) -> void:
+    var cursor := Vector2(999, 999)
+    if ground is Vector3:
+        cursor = Vector2(ground.x, ground.z)
+    # Fugitivo + escudo + rastro.
+    for id in actors.keys():
+        var item: Dictionary = actors[id]
+        var root: Node3D = item["root"]
+        var kind: String = String(item["kind"])
+        if item.has("shield"):
+            var shield: Mechanics.Shield = item["shield"]
+            if shield.tick(delta):
+                _refresh_shield_visual(item)
+                message_label.text = "O escudo do Blindado regenerou!"
+        if Mechanics.fugitive_active(kind, director.wave_index) \
+                and not bool(item["awarded"]):
+            var locked: bool = animation_clock < float(item.get("locked_until", 0.0))
+            if not locked:
+                var pos := Vector2(root.position.x, root.position.z)
+                var next := Mechanics.fugitive_step(pos, cursor, delta)
+                root.position.x = next.x
+                root.position.z = next.y
+                item["home"] = next
+                root.rotation.y = sin(animation_clock * 9.0 + float(id)) * 0.16
+                item["trail_clock"] = float(item.get("trail_clock", 0.0)) + delta
+                if float(item["trail_clock"]) >= 0.09 and not _reduced_particles():
+                    item["trail_clock"] = 0.0
+                    _spawn_trail_ghost(root.position)
+            else:
+                root.rotation.y = 0.0
+    for i in range(trail_ghosts.size() - 1, -1, -1):
+        var ghost: Dictionary = trail_ghosts[i]
+        ghost["age"] = float(ghost["age"]) + delta
+        var node: MeshInstance3D = ghost["node"]
+        if float(ghost["age"]) >= 0.42 or not is_instance_valid(node):
+            if is_instance_valid(node):
+                node.queue_free()
+            trail_ghosts.remove_at(i)
+        else:
+            var fade := 1.0 - float(ghost["age"]) / 0.42
+            node.scale = Vector3.ONE * (0.55 + 0.3 * (1.0 - fade))
+            var mat := node.material_override as StandardMaterial3D
+            if mat != null:
+                mat.albedo_color.a = 0.34 * fade
+    # Eventos de onda.
+    if current_event == "ventania":
+        gust_clock += delta
+        var cycle := fmod(gust_clock, Mechanics.GUST_INTERVAL)
+        if cycle < Mechanics.GUST_SECONDS:
+            for id in actors.keys():
+                var item: Dictionary = actors[id]
+                var root: Node3D = item["root"]
+                var pos := Vector2(root.position.x, root.position.z)
+                pos.x += gust_direction * Mechanics.GUST_SPEED * delta
+                pos = Mechanics.clamp_field(pos)
+                root.position.x = pos.x
+                root.position.z = pos.y
+                item["home"] = pos
+            if not _reduced_particles() and randf() < delta * 7.0:
+                _spark(Vector3(randf_range(-4, 4), 0.7, randf_range(-2, 2)), "turn")
+        elif cycle < Mechanics.GUST_SECONDS + delta:
+            gust_direction = -gust_direction
+            message_label.text = "💨 A ventania mudou de direção!"
+    elif current_event == "chuva_moedas":
+        rain_clock += delta
+        if rain_clock >= 2.2 and rain_coins.size() < 6:
+            rain_clock = 0.0
+            _spawn_rain_coin()
+    if giant_timer > 0.0:
+        giant_timer -= delta
+        if giant_timer <= 0.0:
+            giant_timer = -1.0
+            var ticket: Dictionary = director.add_dynamic_actor("master4")
+            if not ticket.is_empty():
+                _spawn_actor(ticket, Vector2(0, 0), {"giant": true})
+                _shake()
+    for i in range(rain_coins.size() - 1, -1, -1):
+        var coin: Dictionary = rain_coins[i]
+        coin["age"] = float(coin["age"]) + delta
+        var root: Node3D = coin["root"]
+        var age := float(coin["age"])
+        if age >= 6.0:
+            root.queue_free()
+            rain_coins.remove_at(i)
+        else:
+            root.position.y = maxf(0.38, 2.4 - age * 2.6) \
+                + (sin(age * 7.0) * 0.05 if age > 0.8 else 0.0)
+            root.rotation.y += delta * 3.2
+    # Ponto fraco periodico a partir da onda 4.
+    if director.wave_index >= Mechanics.WEAK_POINT_FROM_WAVE:
+        if weak_target_id >= 0:
+            if animation_clock >= weak_until or not actors.has(weak_target_id):
+                _clear_weak_point()
+                weak_timer = 0.0
+            elif weak_marker != null and is_instance_valid(weak_marker):
+                var pulse := 1.0 + sin(animation_clock * 10.0) * 0.28
+                weak_marker.scale = Vector3.ONE * pulse
+        else:
+            weak_timer += delta
+            if weak_timer >= Mechanics.WEAK_POINT_INTERVAL and not actors.is_empty():
+                var ids: Array = actors.keys()
+                weak_target_id = int(ids[mechanics_rng.randi_range(0, ids.size() - 1)])
+                weak_until = animation_clock + Mechanics.WEAK_POINT_WINDOW
+                var item: Dictionary = actors[weak_target_id]
+                var cube: CubeBase = item["cube"]
+                weak_marker = MeshInstance3D.new()
+                weak_marker.name = "WeakPoint"
+                var mesh := SphereMesh.new()
+                mesh.radius = 0.21
+                mesh.height = 0.42
+                weak_marker.mesh = mesh
+                var material := StandardMaterial3D.new()
+                material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+                material.albedo_color = Color("#ffdf4d")
+                material.emission_enabled = true
+                material.emission = Color("#ffb52e")
+                material.emission_energy_multiplier = 1.4
+                weak_marker.material_override = material
+                weak_marker.position = Vector3(0.55, cube.position.y + 0.72, 0.35)
+                (item["root"] as Node3D).add_child(weak_marker)
+                _hint("ponto_fraco",
+                    "Ponto fraco brilhando! Clique no cubo marcado: +%d moedas." \
+                    % Mechanics.WEAK_POINT_COINS)
+
+func _spawn_trail_ghost(at: Vector3) -> void:
+    var ghost := MeshInstance3D.new()
+    var mesh := SphereMesh.new()
+    mesh.radius = 0.52
+    mesh.height = 1.04
+    ghost.mesh = mesh
+    var material := StandardMaterial3D.new()
+    material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+    material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+    material.albedo_color = Color(1.0, 0.82, 0.30, 0.34)
+    ghost.material_override = material
+    ghost.position = at + Vector3(0, 0.62, 0)
+    ghost.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    add_child(ghost)
+    trail_ghosts.append({"node": ghost, "age": 0.0})
+
+func _refresh_shield_visual(item: Dictionary) -> void:
+    if not item.has("shield"):
+        return
+    var shield: Mechanics.Shield = item["shield"]
+    var dome: MeshInstance3D = item.get("shield_node")
+    if dome != null and is_instance_valid(dome):
+        dome.visible = not shield.broken
+        var mat := dome.material_override as StandardMaterial3D
+        if mat != null:
+            mat.albedo_color.a = 0.30 - 0.07 * shield.cracks
+    var cracks: Array = item.get("crack_nodes", [])
+    for i in range(cracks.size()):
+        var crack: MeshInstance3D = cracks[i]
+        if is_instance_valid(crack):
+            crack.visible = not shield.broken and i < shield.cracks
+
+func _needs_click_action(id: int) -> bool:
+    if not actors.has(id):
+        return false
+    var item: Dictionary = actors[id]
+    var kind: String = String(item["kind"])
+    if Mechanics.shield_active(kind, director.wave_index) and item.has("shield"):
+        return not (item["shield"] as Mechanics.Shield).broken
+    if Mechanics.fugitive_active(kind, director.wave_index):
+        return animation_clock >= float(item.get("locked_until", 0.0))
+    return false
 
 func _build_phase_backdrop() -> void:
     var backdrop := MeshInstance3D.new()
@@ -279,7 +619,7 @@ func _build_hud() -> void:
     var wave_head := HBoxContainer.new()
     wave_head.mouse_filter = Control.MOUSE_FILTER_IGNORE
     wave_box.add_child(wave_head)
-    wave_label = _add_label(wave_head, "⚑ ONDA 1/5", 16)
+    wave_label = _add_label(wave_head, "⚑ ONDA 1/10", 16)
     wave_label.name = "Counter"
     wave_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     time_label = _add_label(wave_head, "⏱ 45s", 16)
@@ -534,6 +874,46 @@ func _build_hud() -> void:
     dim.set_meta("result_center", center)
     summary_panel.set_meta("dimmer", dim)
 
+    eclipse_dim = ColorRect.new()
+    eclipse_dim.name = "EclipseDim"
+    eclipse_dim.color = Color(0.05, 0.07, 0.18, 0.48)
+    eclipse_dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    eclipse_dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    eclipse_dim.visible = false
+    overlay.add_child(eclipse_dim)
+    overlay.move_child(eclipse_dim, 0)
+    fever_border = PanelContainer.new()
+    fever_border.name = "FeverBorder"
+    fever_border.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    fever_border.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    var border_style := StyleBoxFlat.new()
+    border_style.bg_color = Color(1, 0.75, 0.2, 0.0)
+    border_style.border_color = Color("#ffbe42")
+    border_style.set_border_width_all(6)
+    fever_border.add_theme_stylebox_override("panel", border_style)
+    fever_border.visible = false
+    overlay.add_child(fever_border)
+    banner_panel = PanelContainer.new()
+    banner_panel.name = "WaveBanner"
+    banner_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
+    banner_panel.offset_left = -330
+    banner_panel.offset_top = 86
+    banner_panel.offset_right = 330
+    banner_panel.offset_bottom = 86
+    banner_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    banner_panel.visible = false
+    overlay.add_child(banner_panel)
+    hud_pills.append(banner_panel)
+    var banner_box := VBoxContainer.new()
+    banner_box.add_theme_constant_override("separation", 2)
+    banner_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    banner_panel.add_child(banner_box)
+    banner_title = _add_label(banner_box, "", 30)
+    banner_title.name = "Title"
+    banner_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    banner_detail = _add_label(banner_box, "", 15)
+    banner_detail.name = "Muted"
+    banner_detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     _build_workshop_overlay(overlay)
     _build_route_overlay(overlay)
     _build_card_overlay(overlay)
@@ -1167,6 +1547,17 @@ func restart_run() -> void:
     workshop.discount_rate = PhaseCatalog.workshop_discount(String(phase.get("id", "jardim")))
     routes.begin_run(run_seed)
     fever.begin_run()
+    event_scheduler = Mechanics.EventScheduler.new(run_seed)
+    mechanics_rng.seed = run_seed * 31 + 7
+    seen_hints.clear()
+    bonus_seq = 0
+    _clear_rain_coins()
+    _clear_weak_point()
+    for ghost in trail_ghosts:
+        var ghost_node: Node = ghost["node"]
+        if is_instance_valid(ghost_node):
+            ghost_node.queue_free()
+    trail_ghosts.clear()
     final_record.clear()
     if medal_panel != null:
         medal_panel.visible = false
@@ -1194,6 +1585,7 @@ func restart_run() -> void:
     message_label.text = "Resolva os cubos antes do tempo!" if save_ready else (
         "Salvamento indisponível: não é seguro começar a partida.")
     _set_summary_visible(false)
+    _start_wave_effects()
     _spawn_one_if_possible()
     _update_hud()
 
@@ -1233,10 +1625,12 @@ func _spawn_one_if_possible() -> void:
     var proposed: Variant = _pick_spawn()
     if not (proposed is Vector2):
         return
-    var p: Vector2 = proposed
     var ticket: Dictionary = director.spawn_next()
     if ticket.is_empty():
         return
+    _spawn_actor(ticket, proposed)
+
+func _spawn_actor(ticket: Dictionary, p: Vector2, opts: Dictionary = {}) -> void:
     var id: int = int(ticket["id"])
     var kind: String = String(ticket["kind"])
     var root := Node3D.new()
@@ -1255,6 +1649,10 @@ func _spawn_one_if_possible() -> void:
     cube.name = "Cube%d" % (5 if kind == "master5" else (4 if kind == "master4" else (3 if kind == "elite" else 2)))
     var scale_size := 1.85 if kind == "master5" else (1.72 if kind == "master4" else (
         1.49 if kind == "elite" else (1.78 if kind == "reinforced" else 1.65)))
+    if bool(opts.get("giant", false)):
+        scale_size *= 1.42
+    if bool(opts.get("child", false)):
+        scale_size = 1.28
     cube.scale = Vector3.ONE * scale_size
     if kind == "master4" or kind == "master5":
         cube.position.y = float(cube.call("visual_height")) * scale_size * 0.5
@@ -1263,6 +1661,8 @@ func _spawn_one_if_possible() -> void:
     root.add_child(cube)
     # Two distinct challenges, no HP: 2-4 legal inverses vs 5-8.
     var depth := director.scramble_depth(kind, id, build.reinforced_reduction())
+    if bool(opts.get("child", false)):
+        depth = 2 + (id % 2)
     cube.scramble_now(depth, run_seed + 1000 + id * 73 + director.wave_index * 109)
     # Avoid a trivially solved cube yielding free money.
     var attempts := 0
@@ -1297,17 +1697,79 @@ func _spawn_one_if_possible() -> void:
     ring.mesh = mesh
     var material := StandardMaterial3D.new()
     material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-    material.albedo_color = Color("#e8b5ff") if kind == "elite" else (Color("#f4d36f") if kind == "reinforced" else Color("#e9fff0"))
+    material.albedo_color = Color("#e8b5ff") if kind == "elite" else (
+        Color("#ffd23f") if kind == "golden" else (
+        Color("#b79cff") if kind == "armored" else (
+        Color("#f4d36f") if kind == "reinforced" else Color("#e9fff0"))))
     ring.material_override = material
     ring.position = Vector3(0, 0.055, 0)
     ring.visible = false
     root.add_child(ring)
     var accent = SpecialVisuals.apply(root, cube, kind)
-    actors[id] = {
+    var actor_data := {
         "root": root, "cube": cube, "ring": ring,
         "kind": kind, "home": Vector2(p.x, p.y),
-        "awarded": false, "accent": accent
+        "awarded": false, "accent": accent,
+        "locked_until": 0.0, "trail_clock": 0.0,
+        "giant": bool(opts.get("giant", false)),
+        "child": bool(opts.get("child", false)),
+        "boss": bool(ticket.get("boss", false))
     }
+    if Mechanics.shield_active(kind, director.wave_index):
+        var shield := Mechanics.Shield.new()
+        var dome := MeshInstance3D.new()
+        dome.name = "ShieldDome"
+        var dome_mesh := SphereMesh.new()
+        dome_mesh.radius = 0.98
+        dome_mesh.height = 1.96
+        dome.mesh = dome_mesh
+        var dome_material := StandardMaterial3D.new()
+        dome_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+        dome_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+        dome_material.albedo_color = Color(0.62, 0.50, 1.0, 0.30)
+        dome_material.emission_enabled = true
+        dome_material.emission = Color("#8f6bff")
+        dome_material.emission_energy_multiplier = 0.55
+        dome.material_override = dome_material
+        dome.position = Vector3(0, cube.position.y, 0)
+        dome.scale = Vector3(1.0, 0.82, 1.0)
+        dome.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+        root.add_child(dome)
+        var crack_nodes: Array = []
+        for n in range(Mechanics.SHIELD_CLICKS):
+            var crack := MeshInstance3D.new()
+            crack.name = "ShieldCrack%d" % n
+            var crack_mesh := BoxMesh.new()
+            crack_mesh.size = Vector3(0.055, 0.78 - 0.14 * n, 0.03)
+            crack.mesh = crack_mesh
+            var crack_material := StandardMaterial3D.new()
+            crack_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+            crack_material.albedo_color = Color("#241a3d")
+            crack.material_override = crack_material
+            crack.position = Vector3(-0.34 + 0.34 * n, cube.position.y + 0.12, 0.88)
+            crack.rotation_degrees = Vector3(0, 0, -38 + 34 * n)
+            crack.visible = false
+            root.add_child(crack)
+            crack_nodes.append(crack)
+        actor_data["shield"] = shield
+        actor_data["shield_node"] = dome
+        actor_data["crack_nodes"] = crack_nodes
+    actors[id] = actor_data
+    if not _reduced_particles():
+        root.scale = Vector3.ONE * 0.45
+        var bounce := create_tween()
+        bounce.tween_property(root, "scale", Vector3.ONE, 0.48) \
+            .set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
+    if bool(ticket.get("boss", false)):
+        _shake()
+        _show_banner("⚔ " + ("TITÃ 5×5 CHEGOU!" if kind == "master5" else "ELITE 3×3 CHEGOU!"),
+            "Chefe obrigatório: resolva antes do tempo acabar.", 2.0)
+    if Mechanics.fugitive_active(kind, director.wave_index):
+        _hint("fugitivo", "Dourado fugitivo! Clique nele para travar por 4s e resolver.")
+    if Mechanics.shield_active(kind, director.wave_index):
+        _hint("escudo", "Blindado com escudo! 3 cliques rápidos quebram a proteção.")
+    if Mechanics.splits(kind, director.wave_index):
+        _hint("divisao", "Mestre/Titã do Ato 2 se divide em 2 cubinhos ao resolver!")
     _sound("elite" if kind in ["elite", "armored", "master4", "master5"] else ("coins" if kind == "golden" else "spawn"))
     var spawn_title := ""
     if kind == "elite":
@@ -1320,6 +1782,10 @@ func _spawn_one_if_possible() -> void:
         spawn_title = "✦ MESTRE 4×4!"
     elif kind == "master5":
         spawn_title = "✧ TITÃ 5×5!"
+    if bool(opts.get("giant", false)):
+        spawn_title = "✦ CUBO GIGANTE!"
+    elif bool(opts.get("child", false)):
+        spawn_title = "Cubinho!" 
     _spark(root.position + Vector3(0, cube.position.y, 0),
         "elite" if kind in ["elite", "armored", "master4", "master5"] else ("coins" if kind == "golden" else "turn"),
         spawn_title)
@@ -1334,6 +1800,9 @@ func _remove_actor(id: int) -> void:
         root.queue_free()
     if focused_id == id:
         focused_id = -1
+    if weak_target_id == id:
+        _clear_weak_point()
+        weak_timer = 0.0
 
 func _cursor_ground_point() -> Variant:
     if camera == null:
@@ -1420,9 +1889,21 @@ func _process(delta: float) -> void:
     if focused_id != next_target:
         focused_id = next_target
         _update_hud()
+    var mouse_pressed := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+    var pressed_edge := mouse_pressed and not mouse_was_pressed
+    mouse_was_pressed = mouse_pressed
+    if playing:
+        _tick_mechanics(delta, ground)
+    if fever_border != null:
+        fever_border.visible = playing and fever.active()
+        if fever_border.visible:
+            fever_border.modulate.a = 0.85 if _reduced_particles() else \
+                0.55 + 0.40 * (0.5 + 0.5 * sin(animation_clock * 6.5))
     for id in actors:
         var ring: MeshInstance3D = actors[id]["ring"]
-        ring.visible = playing and int(id) == focused_id
+        var locked_now: bool = animation_clock < float(actors[id].get("locked_until", 0.0))
+        ring.visible = playing and (int(id) == focused_id or locked_now
+            or int(id) == weak_target_id or current_event == "eclipse")
     if is_instance_valid(hand):
         hand.set_targeting(focused_id >= 0)
         # Keep the fist closed throughout a held rotation, even while the
@@ -1437,8 +1918,30 @@ func _process(delta: float) -> void:
         return
     director.tick(delta)
     _spawn_one_if_possible()
-    if focused_id >= 0 and action_cooldown <= 0.0 and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-        solve_actor_move(focused_id)
+    if pressed_edge and ground is Vector3 and not on_ui:
+        var collected_coin := false
+        for i in range(rain_coins.size() - 1, -1, -1):
+            var coin_root: Node3D = rain_coins[i]["root"]
+            if Vector2(ground.x, ground.z).distance_to(
+                    Vector2(coin_root.position.x, coin_root.position.z)) < 0.62:
+                var coin_pos := coin_root.position
+                coin_root.queue_free()
+                rain_coins.remove_at(i)
+                collected_coin = true
+                if _credit_bonus(Mechanics.RAIN_COIN_VALUE, 5000):
+                    _sound("coins")
+                    _spark(coin_pos, "coins", "+%d" % Mechanics.RAIN_COIN_VALUE)
+                    _fly_coins(coin_pos)
+                break
+        if not collected_coin and focused_id >= 0 and focused_id == weak_target_id:
+            _collect_weak_point()
+    if focused_id >= 0 and action_cooldown <= 0.0 and mouse_pressed:
+        # Escudo e Fugitivo pedem cliques distintos; o resto gira segurando.
+        if _needs_click_action(focused_id):
+            if pressed_edge:
+                solve_actor_move(focused_id)
+        else:
+            solve_actor_move(focused_id)
     if not action_locked and director.ready_to_finish():
         _finish_wave()
     _update_hud()
@@ -1453,6 +1956,41 @@ func solve_actor_move(id: int) -> void:
     var item: Dictionary = actors[id]
     var cube: CubeBase = item["cube"]
     if cube.movement_busy or cube.is_solved() or bool(item["awarded"]):
+        return
+    if Mechanics.shield_active(String(item["kind"]), director.wave_index) \
+            and item.has("shield") \
+            and not (item["shield"] as Mechanics.Shield).broken:
+        action_cooldown = 0.12
+        var shield: Mechanics.Shield = item["shield"]
+        var broke: bool = shield.register_click()
+        _refresh_shield_visual(item)
+        if is_instance_valid(hand):
+            hand.celebrate_gesture()
+        if broke:
+            _sound("elite")
+            _spark(item["root"].position + Vector3(0, cube.position.y, 0),
+                "elite", "ESCUDO QUEBRADO!")
+            message_label.text = "Escudo quebrado! Agora gire o Blindado."
+        else:
+            _sound("tap")
+            _spark(item["root"].position + Vector3(0, cube.position.y, 0),
+                "hit", "RACHOU %d/%d" % [shield.cracks, Mechanics.SHIELD_CLICKS])
+            message_label.text = "Escudo rachando: %d/%d cliques — não pare!" % [
+                shield.cracks, Mechanics.SHIELD_CLICKS]
+        _update_hud()
+        return
+    if Mechanics.fugitive_active(String(item["kind"]), director.wave_index) \
+            and animation_clock >= float(item.get("locked_until", 0.0)):
+        action_cooldown = 0.12
+        item["locked_until"] = animation_clock + Mechanics.FUGITIVE_LOCK_SECONDS
+        if is_instance_valid(hand):
+            hand.celebrate_gesture()
+        _sound("coins")
+        _spark(item["root"].position + Vector3(0, cube.position.y, 0),
+            "coins", "TRAVADO!")
+        message_label.text = "Dourado travado por %ds — resolva agora!" % \
+            int(Mechanics.FUGITIVE_LOCK_SECONDS)
+        _update_hud()
         return
     action_locked = true
     action_cooldown = maxf(0.16,
@@ -1505,12 +2043,23 @@ func solve_actor_move(id: int) -> void:
                 reward["coins"] = int(reward["coins"]) + extra
                 director.wallet.coins += extra
             var saved: bool = progress.credit_cube(id, int(reward["coins"]))
+            var solved_pos: Vector3 = item["root"].position
+            var solved_kind: String = String(item["kind"])
             if saved:
                 journal.record_cube(String(item["kind"]), int(progress.data["run_number"]), id)
                 _sound("solved")
                 _sound("coins")
                 _spark(item["root"].position + Vector3(0.0, cube.position.y, 0.0),
                     "solved", "+%d moedas  +%d XP" % [int(reward["coins"]), int(reward["xp"])])
+                if not _reduced_particles():
+                    _spark(solved_pos + Vector3(0.5, cube.position.y + 0.3, 0.3), "coins")
+                    _spark(solved_pos + Vector3(-0.5, cube.position.y + 0.3, -0.3), "level")
+                    _fly_coins(solved_pos)
+                    if fever_label != null:
+                        fever_label.pivot_offset = fever_label.size * 0.5
+                        var pulse := create_tween()
+                        pulse.tween_property(fever_label, "scale", Vector2(1.22, 1.22), 0.09)
+                        pulse.tween_property(fever_label, "scale", Vector2.ONE, 0.16)
                 message_label.text = "%s resolvido! +%d moedas salvas · +%d XP" % [
                     String(director.variant_info(item["kind"])["label"]),
                     int(reward["coins"]), int(reward["xp"])
@@ -1526,6 +2075,16 @@ func solve_actor_move(id: int) -> void:
                 paused = true
                 message_label.text = "Falha ao salvar +%d moedas. Use 'Tentar salvar'." % int(reward["coins"])
             _remove_actor(id)
+            if saved and Mechanics.splits(solved_kind, director.wave_index):
+                for side in [-1.0, 1.0]:
+                    var child_ticket: Dictionary = director.add_dynamic_actor(
+                        Mechanics.SPLIT_CHILD_KIND)
+                    if not child_ticket.is_empty():
+                        var child_pos := Mechanics.clamp_field(Vector2(
+                            solved_pos.x + side * 0.95, solved_pos.z + 0.38))
+                        _spawn_actor(child_ticket, child_pos, {"child": true})
+                _sound("spawn")
+                message_label.text = "Dividiu! Resolva os 2 cubinhos para fechar a onda."
     action_locked = false
     if pending_credits.is_empty() and director.ready_to_finish():
         _finish_wave()
@@ -1589,6 +2148,13 @@ func _finish_wave() -> void:
             best_combo_in_run):
         message_label.text = "Aviso: não foi possível salvar um recorde."
     _clear_actors()
+    _clear_rain_coins()
+    _clear_weak_point()
+    current_event = ""
+    if eclipse_dim != null:
+        eclipse_dim.visible = false
+    if fever_border != null:
+        fever_border.visible = false
     paused = false
     if int(summary["unresolved"]) > 0:
         _sound("error")
@@ -1597,6 +2163,11 @@ func _finish_wave() -> void:
     elif director.phase == WaveRules.Phase.VICTORY:
         _sound("victory")
         _spark(Vector3.ZERO, "level", "VITÓRIA!")
+        if not _reduced_particles():
+            _spark(Vector3(-2.4, 1.0, 0.6), "coins")
+            _spark(Vector3(2.4, 1.0, -0.6), "solved")
+            _spark(Vector3(0, 1.4, 1.2), "elite")
+        _show_banner("🏆 VITÓRIA! 10 ONDAS!", "Os dois atos vencidos. O Jardim é seu!", 3.2)
     else:
         _sound("wave")
         _spark(Vector3.ZERO, "wave", "ONDA CONCLUÍDA")
@@ -1609,7 +2180,7 @@ func _finish_wave() -> void:
         build.discard_pending()
         _record_challenge_if_needed()
     summary_title.text = "DERROTA" if director.phase == WaveRules.Phase.DEFEAT else (
-        "VITÓRIA! 5 ONDAS!" if director.phase == WaveRules.Phase.VICTORY else "ONDA CONCLUÍDA"
+        "VITÓRIA! 10 ONDAS!" if director.phase == WaveRules.Phase.VICTORY else "ONDA CONCLUÍDA"
     )
     summary_body.text = (
         "Onda %d/%d  |  Resolvidos %d/%d\n" +
@@ -1621,6 +2192,9 @@ func _finish_wave() -> void:
         summary["spawned"], summary["unresolved"], summary["unseen"],
         summary["stability"], summary["penalty"], summary["coins"], summary["xp"], build.offers_taken
     ]
+    if bool(summary.get("act_break", false)) and director.phase == WaveRules.Phase.BETWEEN:
+        summary_body.text += "\nMini-chefe vencido! Respiro do Ato 2: +%d estabilidade." % \
+            int(summary.get("healed", 0))
     summary_button.text = "Próxima onda" if director.phase == WaveRules.Phase.BETWEEN else "Voltar à hub"
     if director.is_finished():
         _display_final_report()
@@ -1650,6 +2224,7 @@ func _start_next_wave() -> void:
     if not routes.name_of_active(director.wave_index).is_empty():
         message_label.text = "ROTA ATIVA  ·  " + routes.name_of_active(director.wave_index)
     _sound("wave")
+    _start_wave_effects()
     focused_id = -1
     action_cooldown = 0.0
     _spawn_one_if_possible()
@@ -1764,14 +2339,33 @@ func _update_hud() -> void:
             combo_streak, skill_slots.get_child_count() if skill_slots != null else 0])
         lines.append("Recompensas: Dourado 32 · Blindado 30")
         lines.append("Mestre 4×4 68 · Titã 5×5 110 moedas")
+        lines.append("10 ondas em 2 atos · mini-chefe na 5, chefe final na 10")
+        if not current_event.is_empty():
+            lines.append("Evento da onda: %s" % String(
+                Mechanics.EVENT_INFO[current_event]["title"]))
+        lines.append("Dourado foge (clique p/ travar) · escudo = 3 cliques")
+        lines.append("Ponto fraco +%d · Mestre/Titã do Ato 2 se divide" % \
+            Mechanics.WEAK_POINT_COINS)
         details_label.text = "\n".join(lines)
     if focused_id >= 0 and actors.has(focused_id):
         var item: Dictionary = actors[focused_id]
         var cube: CubeBase = item["cube"]
-        target_label.text = "Alvo: %s  ·  %d giros" % [
-            String(director.variant_info(item["kind"])["label"]),
-            cube.moves_remaining()
-        ]
+        var target_name: String = String(director.variant_info(item["kind"])["label"])
+        if bool(item.get("giant", false)):
+            target_name = "Cubo Gigante"
+        elif bool(item.get("child", false)):
+            target_name = "Cubinho da divisão"
+        target_label.text = "Alvo: %s  ·  %d giros" % [target_name, cube.moves_remaining()]
+        if Mechanics.shield_active(String(item["kind"]), director.wave_index) \
+                and item.has("shield") \
+                and not (item["shield"] as Mechanics.Shield).broken:
+            target_label.text += "  ·  ESCUDO %d/%d" % [
+                (item["shield"] as Mechanics.Shield).cracks, Mechanics.SHIELD_CLICKS]
+        elif Mechanics.fugitive_active(String(item["kind"]), director.wave_index):
+            target_label.text += "  ·  TRAVADO!" if animation_clock < \
+                float(item.get("locked_until", 0.0)) else "  ·  FUGE! Clique p/ travar"
+        if focused_id == weak_target_id:
+            target_label.text += "  ·  PONTO FRACO +%d" % Mechanics.WEAK_POINT_COINS
         if target_panel != null:
             target_panel.visible = true
     elif target_panel != null:

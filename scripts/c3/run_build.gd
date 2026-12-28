@@ -2,7 +2,9 @@ extends RefCounted
 class_name KubRogueRunBuild
 ## Eight original run-scoped skills. No monetization or permanent stats in C3.
 ## Cards are offered immediately after a safe solve, while the world is paused.
-const XP_THRESHOLDS := [5, 12, 21, 32, 45]
+## Pacote 1: run de 10 ondas rende ~185 XP; 10 limiares = ate 10 escolhas,
+## a ultima por volta da onda 9. Os 5 primeiros sao os originais do C3.
+const XP_THRESHOLDS := [5, 12, 21, 32, 45, 60, 77, 96, 117, 140]
 const MAX_RANK := 3
 const CARDS := [
     {"id":"pulso_agil", "name":"Pulso ágil", "tag":"Velocidade", "description":"Menos tempo entre giros", "value":"-8% por nível"},

@@ -1,12 +1,14 @@
 extends RefCounted
 ## C8.2: run-only upgrades purchased between waves.
+## Pacote 1: precos reescalados para a economia da run de 10 ondas
+## (~2.146 moedas base); comprar tudo custa 891 moedas.
 ## Spend only coins earned during THIS run; debit uses C4 transactional save.
 ## Does not replace or migrate older saved upgrades.
 const CATALOG := [
-    {"id":"tempo", "name":"Relógio Extra", "detail":"+10 s na próxima e nas ondas seguintes", "icon":"⏱", "price":30, "max":2},
-    {"id":"escudo", "name":"Coração do Jardim", "detail":"+12 estabilidade imediata (até o máximo)", "icon":"♥", "price":25, "max":3},
-    {"id":"lucro", "name":"Cubo da Fortuna", "detail":"+10% moedas por cubo até o fim da run", "icon":"✦", "price":45, "max":2},
-    {"id":"agilidade", "name":"Mão Veloz", "detail":"Giros 6% mais rápidos nesta run", "icon":"⚡", "price":40, "max":2}
+    {"id":"tempo", "name":"Relógio Extra", "detail":"+10 s na próxima e nas ondas seguintes", "icon":"⏱", "price":55, "max":2},
+    {"id":"escudo", "name":"Coração do Jardim", "detail":"+12 estabilidade imediata (até o máximo)", "icon":"♥", "price":80, "max":3},
+    {"id":"lucro", "name":"Cubo da Fortuna", "detail":"+10% moedas por cubo até o fim da run", "icon":"✦", "price":80, "max":2},
+    {"id":"agilidade", "name":"Mão Veloz", "detail":"Giros 6% mais rápidos nesta run", "icon":"⚡", "price":70, "max":2}
 ]
 var levels: Dictionary = {}
 var spent := 0
