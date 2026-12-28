@@ -1,4 +1,5 @@
 extends RefCounted
+const FontService = preload("res://scripts/fases/font_service.gd")
 ## C5.2: restrained playful UI. The 3D cubes are the main attraction;
 ## buttons retain a tactile arcade bevel without giant colored plinths.
 const INK := Color("#39413a")
@@ -102,6 +103,7 @@ static func _apply_button(btn: Button) -> void:
     for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
         btn.add_theme_color_override(state, ink)
     btn.add_theme_color_override("font_disabled_color", MUTED)
+    btn.add_theme_font_override("font", FontService.bold())
     btn.add_theme_font_size_override("font_size", 16 if not btn.has_meta("compact") else 14)
     btn.add_theme_constant_override("outline_size", 0)
     btn.add_theme_color_override("font_shadow_color", Color.TRANSPARENT)
@@ -112,8 +114,10 @@ static func _apply_label(label: Label) -> void:
     label.add_theme_color_override("font_color", INK)
     label.add_theme_constant_override("shadow_offset_y", 0)
     if label.name == "HeroTitle" or label.name == "Title":
+        label.add_theme_font_override("font", FontService.extrabold())
         label.add_theme_color_override("font_color", Color("#3a584b"))
     elif label.name == "Counter" or label.name == "HudTime":
+        label.add_theme_font_override("font", FontService.bold())
         label.add_theme_color_override("font_color", Color("#a46c35"))
     elif label.name == "Muted":
         label.add_theme_color_override("font_color", MUTED)

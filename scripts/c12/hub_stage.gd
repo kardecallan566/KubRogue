@@ -99,7 +99,21 @@ func _build_ui() -> void:
     var column := VBoxContainer.new()
     column.add_theme_constant_override("separation", 11)
     panel.add_child(column)
-    var logo := _label(column, "KUBROGUE", 34)
+    # Arte oficial da tela inicial (ícone B: mão no Crepúsculo), lida dos
+    # bytes crus como os fundos das fases. Cantos já arredondados no JPG.
+    var hero := TextureRect.new()
+    hero.name = "HeroArt"
+    hero.custom_minimum_size = Vector2(0, 168)
+    hero.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+    hero.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+    hero.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    var hero_bytes := FileAccess.get_file_as_bytes("res://assets/arte-hub.jpg")
+    if not hero_bytes.is_empty():
+        var hero_image := Image.new()
+        if hero_image.load_jpg_from_buffer(hero_bytes) == OK:
+            hero.texture = ImageTexture.create_from_image(hero_image)
+    column.add_child(hero)
+    var logo := _label(column, "KUBROGUE", 38)
     logo.name = "HeroTitle"
     logo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     var subtitle := _label(column, "JARDIM DOS CUBOS  ·  ROGUELITE", 13)

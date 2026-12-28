@@ -1,12 +1,14 @@
 config_version=5
 
 [application]
-config/name="KubRogue — C13 Estatísticas de Carreira"
+config/name="KubRogue"
 run/main_scene="res://scenes/c13/hub_stage.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
-config/description="C13: read-only recent-career analytics and mode filters on C12 history; no gameplay or economy changes."
+config/description="Roguelite arcade de cubos: Jardim Vivo, Oficina Arcade e Crepúsculo Mágico."
+config/icon="res://assets/icon.png"
 
 [autoload]
+KubeFont="*res://scripts/fases/font_service.gd"
 KubeSession="*res://scripts/c4/progress_service.gd"
 KubeAudio="*res://scripts/c5/audio_director.gd"
 KubeChallenge="*res://scripts/c6/challenge_service.gd"
