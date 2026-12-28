@@ -54,9 +54,12 @@ static func splits(kind: String, wave_index: int) -> bool:
         and wave_index >= SPLIT_FROM_WAVE and wave_index < 9
 
 static func clamp_field(point: Vector2) -> Vector2:
+    # Margem interna: o cubo nunca encosta na borda do campo/HUD.
     return Vector2(
-        clampf(point.x, FIELD_BOUNDS.position.x, FIELD_BOUNDS.position.x + FIELD_BOUNDS.size.x),
-        clampf(point.y, FIELD_BOUNDS.position.y, FIELD_BOUNDS.position.y + FIELD_BOUNDS.size.y))
+        clampf(point.x, FIELD_BOUNDS.position.x + 0.05,
+            FIELD_BOUNDS.position.x + FIELD_BOUNDS.size.x - 0.05),
+        clampf(point.y, FIELD_BOUNDS.position.y + 0.05,
+            FIELD_BOUNDS.position.y + FIELD_BOUNDS.size.y - 0.05))
 
 ## Um passo da fuga: anda para longe do cursor, sem sair do campo.
 ## Se o cursor esta longe (>2.6), o Dourado so deriva devagar.

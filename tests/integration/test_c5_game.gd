@@ -80,7 +80,7 @@ func _run() -> void:
         "choosing exactly one card closes overlay and improves build")
     check(game.get_node("GrassBatch") is MultiMeshInstance3D, "grass instanced not 66 nodes")
     check(game.get_node("GrassBatch").multimesh.instance_count == 66, "66 decorative patches batched")
-    check(game.director.waves.size() == 5, "five roguelite waves preserved")
+    check(game.director.waves.size() == 10, "ten roguelite waves preserved")
     check(game.actors.size() == 1, "first cube still spawns")
     var id: int = int(game.actors.keys()[0])
     var attempts := 0

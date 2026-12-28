@@ -26,7 +26,7 @@ func _run() -> void:
         "journal/autoload present even before editor import")
     check(game.hand.get_active_texture() != null,
         "original PNG cursor still works")
-    check(game.director.waves.size() == 5 and game.card_widgets.size() == 3,
+    check(game.director.waves.size() == 10 and game.card_widgets.size() == 3,
         "real cube gameplay and skills still initialize")
     game.queue_free()
     await process_frame

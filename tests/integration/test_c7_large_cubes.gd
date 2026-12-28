@@ -41,11 +41,11 @@ func _run() -> void:
     challenge.select_mode("daily", "2026-10-13")
     var game: Game = Game.new()
     get_root().add_child(game)
-    check(game.director.waves.size() == 5, "five waves unchanged")
+    check(game.director.waves.size() == 10, "ten waves unchanged")
     check(game.save_ready and game.hand.get_active_texture() != null,
         "approved wallet and hand keep working")
 
-    var id4: int = _seek(game, 3, 10, "master4")
+    var id4: int = _seek(game, 3, 6, "master4")
     check(id4 >= 0, "4x4 spawns on wave 4")
     if id4 >= 0:
         var cubie4 = game.actors[id4]["cube"]
@@ -68,8 +68,8 @@ func _run() -> void:
             "XP earned from 4x4 is spent before starting 5x5")
 
     var balance_before_5x5: int = progress.balance()
-    var id5: int = _seek(game, 4, 7, "master5")
-    check(id5 >= 0, "5x5 spawns on wave 5")
+    var id5: int = _seek(game, 7, 6, "master5")
+    check(id5 >= 0, "5x5 spawns on wave 8")
     if id5 >= 0:
         var cubie5 = game.actors[id5]["cube"]
         check(cubie5.puzzle.order == 5 and cubie5.puzzle.is_valid(), "real 5x5 state")
@@ -85,7 +85,7 @@ func _run() -> void:
         await game.solve_actor_move(id5)
         check(progress.balance() == post_reward_balance, "5x5 cannot pay twice")
 
-    check(game.director.waves[4]["types"].size() == 9,
+    check(game.director.waves[4]["types"].size() == 8,
         "boss 3x3 reserved slot and wave count maintained")
     game.queue_free()
     await process_frame

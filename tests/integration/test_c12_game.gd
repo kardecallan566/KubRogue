@@ -61,23 +61,25 @@ func _run() -> void:
         "C9 routes and C8 workshop remain")
     check(not game.medal_panel.visible,"medals hidden during live wave")
     var identity: int = int(progress.data["run_number"])
-    game.director.wave_index=4
+    game.director.wave_index=9
     game.director.phase=Rules.Phase.RUNNING
     game.director.time_left=0.0
     game.director.active.clear()
-    game.director.next_spawn_index=game.director.waves[4]["types"].size()
+    game.director.next_spawn_index=game.director.waves[9]["types"].size()
     game.director.elite_spawned=true
     game.director.elite_resolved=true
+    game.director.bosses_pending.clear()
+    game.director.bosses_resolved=2
     game.director.stability=78
     game.director.wallet.coins=305
     game.director.wallet.xp=25
     game.director.wallet.solved=20
     game.best_combo_in_run=6
     game.fever.activations=3
-    for id in range(1,5):
+    for id in range(1,13):
         journal.register_solve("apprentice",id)
-    journal.register_solve("golden",5)
-    journal.register_solve("armored",6)
+    for id in range(13,19):
+        journal.register_solve("golden",id)
     check(journal.completed_contracts()==2,"contract progression simulated")
     game._finish_wave()
     check(game.director.phase==Rules.Phase.VICTORY and game.medal_panel.visible,

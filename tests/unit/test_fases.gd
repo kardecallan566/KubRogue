@@ -33,12 +33,12 @@ func _run() -> void:
         "Jardim is balanced, current rules")
     check(absf(PhaseCatalog.workshop_discount("oficina") - 0.20) < 0.0001,
         "Oficina workshop discount is 20%")
-    check(PhaseCatalog.discounted_price(30, "oficina") == 24
-        and PhaseCatalog.discounted_price(25, "oficina") == 20
-        and PhaseCatalog.discounted_price(45, "oficina") == 36
-        and PhaseCatalog.discounted_price(40, "oficina") == 32,
+    check(PhaseCatalog.discounted_price(55, "oficina") == 44
+        and PhaseCatalog.discounted_price(80, "oficina") == 64
+        and PhaseCatalog.discounted_price(80, "oficina") == 64
+        and PhaseCatalog.discounted_price(70, "oficina") == 56,
         "Oficina discounted catalog prices")
-    check(PhaseCatalog.discounted_price(30, "jardim") == 30
+    check(PhaseCatalog.discounted_price(55, "jardim") == 55
         and PhaseCatalog.discounted_price(-1, "oficina") == -1,
         "no discount outside Oficina, max rank sentinel kept")
     check(absf(PhaseCatalog.coin_bonus("crepusculo") - 0.15) < 0.0001
@@ -46,12 +46,12 @@ func _run() -> void:
         "Crepusculo is +15% coins and -5s per wave")
     # A Oficina real cobra o preço com desconto, sem mudar o catálogo.
     var shop := Workshop.new()
-    check(shop.price("tempo") == 30, "workshop base price unchanged")
+    check(shop.price("tempo") == 55, "workshop base price unchanged")
     shop.discount_rate = PhaseCatalog.workshop_discount("oficina")
-    check(shop.price("tempo") == 24 and shop.price("lucro") == 36,
+    check(shop.price("tempo") == 44 and shop.price("lucro") == 64,
         "workshop charges Oficina prices")
     shop.discount_rate = 0.0
-    check(shop.price("tempo") == 30, "discount removal restores base price")
+    check(shop.price("tempo") == 55, "discount removal restores base price")
     # Fundos carregam dos bytes crus, sem import metadata.
     for phase in phases:
         var texture: Texture2D = PhaseCatalog.texture_for(String(phase["id"]))

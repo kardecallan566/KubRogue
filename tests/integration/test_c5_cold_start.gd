@@ -32,8 +32,8 @@ func _test_cold_game() -> void:
         check(game.hand.get_active_texture() == idle, "releasing returns to open sprite")
     check(game.hud_panel != null and game.card_widgets.size() == 3,
         "actual C5 HUD and new skill card layout are loaded, not C4")
-    check(game.director != null and game.director.waves.size() == 5,
-        "five-wave game state initializes")
+    check(game.director != null and game.director.waves.size() == 10,
+        "ten-wave game state initializes")
     game.queue_free()
     await process_frame
     for suffix in ["", ".bak", ".tmp"]:

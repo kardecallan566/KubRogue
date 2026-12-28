@@ -61,7 +61,7 @@ func _run() -> void:
         "Fever restores one second after activation")
     check(game.fever_label.text.contains("FEVER") and game.fever_hint.text.contains("+20%"),
         "HUD shows fever remaining and bonus")
-    check(progress.balance()==62,"40 base + 2 Fever + 20 contract exactly")
+    check(progress.balance()==42,"40 base + 2 Fever exactly, contract not due yet")
     check(game.pending_credits.is_empty(),"Fever payment uses existing atomic wallet")
     check(journal.solved_count("apprentice")==4 and journal.run_solved==4,
         "bestiary and contracts still receive exactly four solutions")
@@ -80,7 +80,7 @@ func _run() -> void:
     game.restart_run()
     check(not game.fever.active() and game.fever.best_streak==0,
         "Fever does not survive a restarted run")
-    check(progress.balance()==62,"earned coins stay durably saved across restart")
+    check(progress.balance()==42,"earned coins stay durably saved across restart")
     game.queue_free()
     await process_frame
     for p in [money,journal_path,daily]:

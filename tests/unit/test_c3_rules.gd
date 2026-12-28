@@ -28,7 +28,7 @@ func _run() -> void:
     build.register_xp(45)
     check(build.xp_level == 6 and build.pending == 4, "five cumulative XP thresholds")
     build.register_xp(999)
-    check(build.pending == 4, "no extra card after level 6")
+    check(build.pending == 9 and build.xp_level == 11, "ten cumulative XP thresholds for the long run")
 
     build.reset(77)
     build.ranks["pulso_agil"] = 3
@@ -57,8 +57,8 @@ func _run() -> void:
     build.reset()
     var director: Director = Director.new(build)
     director.start_run()
-    check(director.waves.size() == 5 and director.total_expected() == 5, "five waves and first quota")
-    var expected := [5, 8, 9, 11, 10]
+    check(director.waves.size() == 10 and director.total_expected() == 5, "ten waves and first quota")
+    var expected := [5, 7, 8, 9, 9, 9, 9, 9, 10, 9]
     for wave_number in range(5):
         check(director.wave_index == wave_number, "wave index %d" % wave_number)
         check(director.total_expected() == expected[wave_number], "wave quota %d" % wave_number)
@@ -83,7 +83,7 @@ func _run() -> void:
     check(director.can_spawn(), "elite due before 20 seconds")
     var boss: Dictionary = director.spawn_next()
     check(boss["kind"] == "elite" and director.active.size() == 4, "boss spawns with three common cubes")
-    check(director.pending_count() == 6, "remaining normal queue after boss")
+    check(director.pending_count() == 5, "remaining normal queue after boss")
     check(director.spawn_next().is_empty(), "fifth cube blocked")
     # Incomplete elite must prohibit final victory even if stability remains.
     director.active.erase(spawned[0])
@@ -96,8 +96,8 @@ func _run() -> void:
 
     director.start_run()
     director.phase = Director.Phase.BETWEEN
-    director.wave_index = 3
-    check(director.begin_next_wave(), "enter boss wave for win scenario")
+    director.wave_index = 8
+    check(director.begin_next_wave(), "enter final boss wave for win scenario")
     director.tick(20.0)
     var elite: Dictionary = director.spawn_next()
     check(elite.get("kind") == "elite", "boss is available without normal spawns")
@@ -111,12 +111,12 @@ func _run() -> void:
     # clock used by the boss spawn window.
     director.start_run()
     director.phase = Director.Phase.BETWEEN
-    director.wave_index = 3
+    director.wave_index = 8
     check(director.begin_next_wave(), "new boss wave for time-bonus check")
     director.tick(9.0)
     build.ranks["folego_extra"] = 3
     check(not director._boss_due(), "future-wave time bonus does not retroactively accelerate boss")
     director.tick(9.0)
-    check(director._boss_due(), "boss due after 18 actual wave seconds")
+    check(director._boss_due(), "final boss due after 18 actual wave seconds")
     print("KubRogue C3 unit tests: %d failures" % failures)
     quit(0 if failures == 0 else 1)
