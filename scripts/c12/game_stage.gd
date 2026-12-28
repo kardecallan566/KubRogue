@@ -204,7 +204,7 @@ func _show_banner(title: String, detail: String = "", seconds: float = 2.4) -> v
     banner_detail.visible = not detail.is_empty()
     banner_panel.visible = true
     banner_panel.modulate.a = 1.0
-    banner_panel.pivot_offset = Vector2(330, 40)
+    banner_panel.pivot_offset = Vector2(255, 36)
     if banner_tween != null and banner_tween.is_valid():
         banner_tween.kill()
     banner_panel.scale = Vector2(0.72, 0.72)
@@ -309,10 +309,9 @@ func _spawn_rain_coin() -> void:
     root.position = Vector3(point.x, 2.4, point.y)
     add_child(root)
     var disc := MeshInstance3D.new()
-    var mesh := CylinderMesh.new()
-    mesh.top_radius = 0.30
-    mesh.bottom_radius = 0.30
-    mesh.height = 0.08
+    var mesh := SphereMesh.new()
+    mesh.radius = 0.27
+    mesh.height = 0.54
     disc.mesh = mesh
     var material := StandardMaterial3D.new()
     material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -321,7 +320,15 @@ func _spawn_rain_coin() -> void:
     material.emission = Color("#ff9d2e")
     material.emission_energy_multiplier = 0.7
     disc.material_override = material
-    disc.rotation_degrees = Vector3(72, 0, 0)
+    disc.rotation_degrees = Vector3(-38, 0, 0)
+    var coin_ring := MeshInstance3D.new()
+    var ring_mesh := TorusMesh.new()
+    ring_mesh.inner_radius = 0.30
+    ring_mesh.outer_radius = 0.37
+    coin_ring.mesh = ring_mesh
+    coin_ring.rotation_degrees = Vector3(52, 0, 0)
+    coin_ring.material_override = material
+    root.add_child(coin_ring)
     root.add_child(disc)
     var sign := Label3D.new()
     sign.text = "+%d" % Mechanics.RAIN_COIN_VALUE
@@ -376,16 +383,16 @@ func _tick_mechanics(delta: float, ground: Variant) -> void:
         var ghost: Dictionary = trail_ghosts[i]
         ghost["age"] = float(ghost["age"]) + delta
         var node: MeshInstance3D = ghost["node"]
-        if float(ghost["age"]) >= 0.42 or not is_instance_valid(node):
+        if float(ghost["age"]) >= 0.70 or not is_instance_valid(node):
             if is_instance_valid(node):
                 node.queue_free()
             trail_ghosts.remove_at(i)
         else:
-            var fade := 1.0 - float(ghost["age"]) / 0.42
+            var fade := 1.0 - float(ghost["age"]) / 0.70
             node.scale = Vector3.ONE * (0.55 + 0.3 * (1.0 - fade))
             var mat := node.material_override as StandardMaterial3D
             if mat != null:
-                mat.albedo_color.a = 0.34 * fade
+                mat.albedo_color.a = 0.48 * fade
     # Eventos de onda.
     if current_event == "ventania":
         gust_clock += delta
@@ -429,7 +436,7 @@ func _tick_mechanics(delta: float, ground: Variant) -> void:
         else:
             root.position.y = maxf(0.38, 2.4 - age * 2.6) \
                 + (sin(age * 7.0) * 0.05 if age > 0.8 else 0.0)
-            root.rotation.y += delta * 3.2
+            root.rotation.y = sin(age * 3.2) * 0.35
     # Ponto fraco periodico a partir da onda 4.
     if director.wave_index >= Mechanics.WEAK_POINT_FROM_WAVE:
         if weak_target_id >= 0:
@@ -469,13 +476,13 @@ func _tick_mechanics(delta: float, ground: Variant) -> void:
 func _spawn_trail_ghost(at: Vector3) -> void:
     var ghost := MeshInstance3D.new()
     var mesh := SphereMesh.new()
-    mesh.radius = 0.52
-    mesh.height = 1.04
+    mesh.radius = 0.70
+    mesh.height = 1.40
     ghost.mesh = mesh
     var material := StandardMaterial3D.new()
     material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
     material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-    material.albedo_color = Color(1.0, 0.82, 0.30, 0.34)
+    material.albedo_color = Color(1.0, 0.80, 0.25, 0.48)
     ghost.material_override = material
     ghost.position = at + Vector3(0, 0.62, 0)
     ghost.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -491,7 +498,7 @@ func _refresh_shield_visual(item: Dictionary) -> void:
         dome.visible = not shield.broken
         var mat := dome.material_override as StandardMaterial3D
         if mat != null:
-            mat.albedo_color.a = 0.30 - 0.07 * shield.cracks
+            mat.albedo_color.a = 0.36 - 0.06 * shield.cracks
     var cracks: Array = item.get("crack_nodes", [])
     for i in range(cracks.size()):
         var crack: MeshInstance3D = cracks[i]
@@ -896,9 +903,9 @@ func _build_hud() -> void:
     banner_panel = PanelContainer.new()
     banner_panel.name = "WaveBanner"
     banner_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
-    banner_panel.offset_left = -330
+    banner_panel.offset_left = -255
     banner_panel.offset_top = 86
-    banner_panel.offset_right = 330
+    banner_panel.offset_right = 255
     banner_panel.offset_bottom = 86
     banner_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
     banner_panel.visible = false
@@ -908,10 +915,10 @@ func _build_hud() -> void:
     banner_box.add_theme_constant_override("separation", 2)
     banner_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
     banner_panel.add_child(banner_box)
-    banner_title = _add_label(banner_box, "", 30)
+    banner_title = _add_label(banner_box, "", 25)
     banner_title.name = "Title"
     banner_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    banner_detail = _add_label(banner_box, "", 15)
+    banner_detail = _add_label(banner_box, "", 14)
     banner_detail.name = "Muted"
     banner_detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     _build_workshop_overlay(overlay)
@@ -1726,7 +1733,7 @@ func _spawn_actor(ticket: Dictionary, p: Vector2, opts: Dictionary = {}) -> void
         var dome_material := StandardMaterial3D.new()
         dome_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
         dome_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-        dome_material.albedo_color = Color(0.62, 0.50, 1.0, 0.30)
+        dome_material.albedo_color = Color(0.62, 0.50, 1.0, 0.36)
         dome_material.emission_enabled = true
         dome_material.emission = Color("#8f6bff")
         dome_material.emission_energy_multiplier = 0.55
@@ -1746,8 +1753,8 @@ func _spawn_actor(ticket: Dictionary, p: Vector2, opts: Dictionary = {}) -> void
             crack_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
             crack_material.albedo_color = Color("#241a3d")
             crack.material_override = crack_material
-            crack.position = Vector3(-0.34 + 0.34 * n, cube.position.y + 0.12, 0.88)
-            crack.rotation_degrees = Vector3(0, 0, -38 + 34 * n)
+            crack.position = Vector3(-0.30 + 0.30 * n, cube.position.y + 0.58, 0.30)
+            crack.rotation_degrees = Vector3(-52, 0, -38 + 34 * n)
             crack.visible = false
             root.add_child(crack)
             crack_nodes.append(crack)
