@@ -6,6 +6,8 @@ const ChallengeScript = preload("res://scripts/c6/challenge_service.gd")
 const VisualTheme = preload("res://scripts/c5/ui_skin.gd")
 const CubePreview = preload("res://scripts/c8/species_preview.gd")
 const PhaseCatalog = preload("res://scripts/fases/phase_catalog.gd")
+const HubWidgets = preload("res://scripts/fases/hub_widgets.gd")
+const FontService = preload("res://scripts/fases/font_service.gd")
 ## Explicit script dependency so 'godot .' works with a fresh .godot/ cache.
 ## The autoload is still registered as /root/KubeSession in project.godot.
 const ProgressScript = preload("res://scripts/c4/progress_service.gd")
@@ -28,6 +30,11 @@ var modal_panel: PanelContainer
 var modal_scroll: ScrollContainer
 var dialog_box: VBoxContainer
 var phase_buttons: Dictionary = {}
+var logo_letters: Array[Label] = []
+var logo_base_y: Array[float] = []
+var play_button: Button
+var hub_time := 0.0
+var hovered_button: Button
 
 func _ready() -> void:
     # Pacote 2: hub volta ao tema neutro/alegre, sem intensidade.
@@ -75,84 +82,385 @@ func _button(parent: Node, title: String, action: Callable, width: float = 320) 
     parent.add_child(btn)
     return btn
 
-func _build_ui() -> void:
-    var bg := ColorRect.new()
-    bg.name = "PastelGreenGarden"
-    bg.color = Color("#9ec88a")
-    bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-    bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-    add_child(bg)
+func _pill_style(bg: Color, border: Color, radius: int = 999) -> StyleBoxFlat:
+    var style := StyleBoxFlat.new()
+    style.bg_color = bg
+    style.border_color = border
+    style.set_border_width_all(2)
+    style.set_corner_radius_all(radius)
+    style.corner_detail = 12
+    style.shadow_color = Color(0.08, 0.22, 0.12, 0.35)
+    style.shadow_size = 5
+    style.shadow_offset = Vector2(0, 3)
+    style.content_margin_left = 16
+    style.content_margin_right = 16
+    style.content_margin_top = 8
+    style.content_margin_bottom = 9
+    return style
 
-    # Decorative translucent patches, all outside gameplay.
-    for i in range(13):
-        var patch := ColorRect.new()
-        patch.color = Color("#b7d79d") if i % 2 == 0 else Color("#88b77c")
-        patch.color.a = 0.32
-        patch.size = Vector2(30 + i * 11, 14 + i * 4)
-        patch.position = Vector2(38 + (i * 173) % 1220, 40 + (i * 97) % 700)
-        patch.rotation = 0.28 * float(i % 4)
-        patch.mouse_filter = Control.MOUSE_FILTER_IGNORE
-        bg.add_child(patch)
+func _hub_label(parent: Node, content: String, font_size: int,
+        color: Color, bold: bool = true) -> Label:
+    var lbl := _label(parent, content, font_size)
+    lbl.add_theme_font_override("font",
+        FontService.extrabold() if bold else FontService.semibold())
+    lbl.add_theme_color_override("font_color", color)
+    return lbl
 
-    var centering := CenterContainer.new()
-    centering.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-    centering.mouse_filter = Control.MOUSE_FILTER_IGNORE
-    add_child(centering)
-    var panel := PanelContainer.new()
-    panel.custom_minimum_size = Vector2(460, 0)
-    centering.add_child(panel)
-    var column := VBoxContainer.new()
-    column.add_theme_constant_override("separation", 11)
-    panel.add_child(column)
-    # Arte oficial da tela inicial (ícone B: mão no Crepúsculo), lida dos
-    # bytes crus como os fundos das fases. Cantos já arredondados no JPG.
-    var hero := TextureRect.new()
-    hero.name = "HeroArt"
-    hero.custom_minimum_size = Vector2(0, 168)
-    hero.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-    hero.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-    hero.mouse_filter = Control.MOUSE_FILTER_IGNORE
-    var hero_bytes := FileAccess.get_file_as_bytes("res://assets/arte-hub.jpg")
-    if not hero_bytes.is_empty():
-        var hero_image := Image.new()
-        if hero_image.load_jpg_from_buffer(hero_bytes) == OK:
-            hero.texture = ImageTexture.create_from_image(hero_image)
-    column.add_child(hero)
-    var logo := _label(column, "KUBROGUE", 38)
+func _juicy_button(btn: Button, front: Color, edge: Color, ink: Color,
+        font_size: int, icon_kind: String, disc: Color) -> void:
+    for state in ["normal", "hover", "pressed"]:
+        var style := StyleBoxFlat.new()
+        style.bg_color = front.lightened(0.08) if state == "hover" else (
+            front.darkened(0.07) if state == "pressed" else front)
+        style.border_color = edge
+        style.set_border_width_all(3)
+        style.border_width_bottom = 6 if state != "pressed" else 3
+        style.set_corner_radius_all(26)
+        style.corner_detail = 14
+        style.shadow_color = Color(0.10, 0.25, 0.12, 0.40)
+        style.shadow_size = 7 if state != "pressed" else 3
+        style.shadow_offset = Vector2(0, 5 if state != "pressed" else 2)
+        style.content_margin_left = 84
+        style.content_margin_right = 28
+        style.content_margin_top = 8
+        style.content_margin_bottom = 10
+        btn.add_theme_stylebox_override(state, style)
+    btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+    btn.add_theme_font_override("font", FontService.extrabold())
+    btn.add_theme_font_size_override("font_size", font_size)
+    for state in ["font_color", "font_hover_color", "font_pressed_color",
+            "font_focus_color"]:
+        btn.add_theme_color_override(state, ink)
+    btn.add_theme_constant_override("outline_size", 6)
+    btn.add_theme_color_override("font_outline_color", edge.darkened(0.25))
+    btn.add_theme_color_override("font_shadow_color",
+        Color(0.10, 0.25, 0.12, 0.45))
+    btn.add_theme_constant_override("shadow_offset_x", 0)
+    btn.add_theme_constant_override("shadow_offset_y", 3)
+    btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+    # Brilho superior de vidro.
+    var gloss := Panel.new()
+    gloss.name = "Gloss"
+    gloss.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    gloss.set_anchors_preset(Control.PRESET_TOP_WIDE)
+    gloss.offset_left = 10
+    gloss.offset_right = -10
+    gloss.offset_top = 5
+    gloss.offset_bottom = btn.custom_minimum_size.y * 0.46
+    var gloss_style := StyleBoxFlat.new()
+    gloss_style.bg_color = Color(1, 1, 1, 0.20)
+    gloss_style.set_corner_radius_all(20)
+    gloss.add_theme_stylebox_override("panel", gloss_style)
+    btn.add_child(gloss)
+    var icon = HubWidgets.ButtonIcon.new()
+    icon.name = "ButtonIcon"
+    icon.setup(icon_kind, disc)
+    var icon_size := btn.custom_minimum_size.y - 18.0
+    icon.custom_minimum_size = Vector2(icon_size, icon_size)
+    icon.size = Vector2(icon_size, icon_size)
+    icon.position = Vector2(14, 9)
+    btn.add_child(icon)
+    btn.resized.connect(func(): btn.pivot_offset = btn.size * 0.5)
+    btn.mouse_entered.connect(func():
+        hovered_button = btn
+        var tween := create_tween()
+        tween.tween_property(btn, "scale", Vector2.ONE * 1.045, 0.12) \
+            .set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT))
+    btn.mouse_exited.connect(func():
+        if hovered_button == btn:
+            hovered_button = null
+        var tween := create_tween()
+        tween.tween_property(btn, "scale", Vector2.ONE, 0.14) \
+            .set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT))
+    btn.button_down.connect(func(): btn.scale = Vector2.ONE * 0.97)
+    btn.button_up.connect(func():
+        btn.scale = Vector2.ONE * (1.045 if hovered_button == btn else 1.0))
+
+func _build_logo(parent: Node) -> void:
+    var logo := Control.new()
     logo.name = "HeroTitle"
-    logo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    var subtitle := _label(column, "JARDIM DOS CUBOS  ·  ROGUELITE", 13)
-    subtitle.name = "Muted"
+    logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    logo.set_anchors_preset(Control.PRESET_CENTER_TOP)
+    logo.offset_left = -420
+    logo.offset_right = 420
+    logo.offset_top = 16
+    logo.offset_bottom = 166
+    parent.add_child(logo)
+    var word := "KUBROGUE"
+    var font := FontService.extrabold()
+    var font_size := 96
+    var widths: Array[float] = []
+    var total := 0.0
+    for i in range(word.length()):
+        var w := font.get_string_size(word[i], HORIZONTAL_ALIGNMENT_LEFT,
+            -1, font_size).x * 0.94
+        widths.append(w)
+        total += w
+    var x := (840.0 - total) * 0.5
+    var cream := Color("#fff6d8")
+    var gold := Color("#ffd75e")
+    for i in range(word.length()):
+        var letter := Label.new()
+        letter.name = "LogoLetter_%d" % i
+        letter.text = word[i]
+        letter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+        letter.add_theme_font_override("font", font)
+        letter.add_theme_font_size_override("font_size", font_size)
+        letter.add_theme_color_override("font_color",
+            cream.lerp(gold, float(i) / float(word.length() - 1)))
+        letter.add_theme_constant_override("outline_size", 20)
+        letter.add_theme_color_override("font_outline_color", Color("#2e7d32"))
+        letter.add_theme_color_override("font_shadow_color",
+            Color(0.10, 0.32, 0.16, 0.55))
+        letter.add_theme_constant_override("shadow_offset_x", 0)
+        letter.add_theme_constant_override("shadow_offset_y", 7)
+        var arc := -absf(float(i) - 3.5) * 3.2
+        letter.position = Vector2(x, 18.0 + arc)
+        letter.size = Vector2(widths[i] + 24.0, 130)
+        letter.pivot_offset = letter.size * 0.5
+        letter.rotation = deg_to_rad((float(i) - 3.5) * 1.6)
+        logo.add_child(letter)
+        logo_letters.append(letter)
+        logo_base_y.append(letter.position.y)
+        x += widths[i]
+    # Faixa do subtítulo.
+    var ribbon := PanelContainer.new()
+    ribbon.name = "LogoRibbon"
+    ribbon.set_anchors_preset(Control.PRESET_CENTER_TOP)
+    ribbon.offset_left = -290
+    ribbon.offset_right = 290
+    ribbon.offset_top = 158
+    ribbon.offset_bottom = 202
+    ribbon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    var ribbon_style := _pill_style(Color("#ffe9a8"), Color("#d9a441"), 22)
+    ribbon_style.border_width_bottom = 5
+    ribbon.add_theme_stylebox_override("panel", ribbon_style)
+    parent.add_child(ribbon)
+    var subtitle := _hub_label(ribbon, "✦ JARDIM DOS CUBOS · ROGUELITE ✦",
+        21, Color("#5d6b1f"))
     subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    wallet_label = _label(column, "", 26)
-    wallet_label.name = "Counter"
-    wallet_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    records_label = _label(column, "", 14)
+    subtitle.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+
+func _process(delta: float) -> void:
+    hub_time += delta
+    for i in range(logo_letters.size()):
+        var letter := logo_letters[i]
+        letter.position.y = logo_base_y[i] + sin(hub_time * 1.6
+            + float(i) * 0.55) * 3.5
+    if play_button != null and hovered_button != play_button \
+            and not play_button.button_pressed:
+        var pulse := 1.0 + sin(hub_time * 2.6) * 0.018
+        play_button.scale = Vector2.ONE * pulse
+    if feedback_label != null:
+        feedback_label.visible = not feedback_label.text.is_empty()
+
+func _build_ui() -> void:
+    # Fundo pintado do jardim em tela cheia, lido dos bytes crus.
+    var bg := TextureRect.new()
+    bg.name = "HubGardenBackground"
+    bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+    bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+    bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    var bg_bytes := FileAccess.get_file_as_bytes("res://assets/hub-jardim.jpg")
+    if not bg_bytes.is_empty():
+        var bg_image := Image.new()
+        if bg_image.load_jpg_from_buffer(bg_bytes) == OK:
+            bg.texture = ImageTexture.create_from_image(bg_image)
+    add_child(bg)
+    # Vinheta suave para legibilidade do menu sem apagar a arte.
+    var vignette := TextureRect.new()
+    vignette.name = "HubVignette"
+    vignette.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    var gradient := Gradient.new()
+    gradient.set_color(0, Color(0.05, 0.16, 0.08, 0.0))
+    gradient.set_color(1, Color(0.05, 0.16, 0.08, 0.30))
+    var gradient_tex := GradientTexture2D.new()
+    gradient_tex.gradient = gradient
+    gradient_tex.fill = GradientTexture2D.FILL_RADIAL
+    gradient_tex.fill_from = Vector2(0.5, 0.42)
+    gradient_tex.fill_to = Vector2(1.05, 0.95)
+    vignette.texture = gradient_tex
+    vignette.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+    vignette.stretch_mode = TextureRect.STRETCH_SCALE
+    add_child(vignette)
+    # Pólen/brilhos subindo (respeita partículas reduzidas).
+    var reduced := bool(session.data["settings"].get(
+        "reduced_particles", false))
+    var sparkles = HubWidgets.SparkleField.new()
+    sparkles.name = "HubSparkles"
+    sparkles.amount = 12 if reduced else 46
+    sparkles.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    add_child(sparkles)
+    # Cubos flutuantes nas laterais.
+    var cube_specs := [
+        [2, Vector2(58, 196), 158.0, 0.0,
+            [Color("#f6c945"), Color("#3f9be0"), Color("#ef5b4d"),
+             Color("#58c96b"), Color("#ffffff"), Color("#ff8a3d")]],
+        [3, Vector2(150, 428), 112.0, 2.1,
+            [Color("#58c96b"), Color("#ffffff"), Color("#f6c945"),
+             Color("#3f9be0"), Color("#ef5b4d"), Color("#9b6dd6")]],
+        [2, Vector2(1052, 186), 166.0, 1.2,
+            [Color("#ef5b4d"), Color("#58c96b"), Color("#ffffff"),
+             Color("#f6c945"), Color("#3f9be0"), Color("#ff8a3d")]],
+        [3, Vector2(972, 438), 106.0, 3.4,
+            [Color("#3f9be0"), Color("#ff8a3d"), Color("#58c96b"),
+             Color("#ffffff"), Color("#9b6dd6"), Color("#f6c945")]],
+    ]
+    for spec in cube_specs:
+        var cube = HubWidgets.FloatingCube.new()
+        cube.name = "FloatingCube"
+        cube.add_to_group("hub_floating_cube")
+        var colors: Array[Color] = []
+        for c in spec[4]:
+            colors.append(c)
+        cube.setup(int(spec[0]), colors, float(spec[3]), 11.0, 1.15)
+        cube.position = spec[1]
+        cube.size = Vector2.ONE * float(spec[2])
+        add_child(cube)
+    _build_logo(self)
+    # Pílula de recordes no canto superior esquerdo.
+    var records_pill := PanelContainer.new()
+    records_pill.name = "RecordsPill"
+    records_pill.set_anchors_preset(Control.PRESET_TOP_LEFT)
+    records_pill.offset_left = 22
+    records_pill.offset_right = 372
+    records_pill.offset_top = 20
+    records_pill.offset_bottom = 74
+    records_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    records_pill.add_theme_stylebox_override("panel",
+        _pill_style(Color(0.10, 0.30, 0.18, 0.72), Color("#ffd75e")))
+    add_child(records_pill)
+    records_label = _hub_label(records_pill, "", 17, Color.WHITE)
+    records_label.name = "RecordsLabel"
+    records_label.autowrap_mode = TextServer.AUTOWRAP_OFF
     records_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    daily_label = _label(column, "", 12)
-    daily_label.name = "Muted"
-    daily_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    collection_label = _label(column, "", 13)
-    collection_label.name = "Muted"
-    collection_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    var gap := HSeparator.new()
-    gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-    column.add_child(gap)
-    feedback_label = _label(column, "✦ 10 ONDAS · 2 ATOS · EVENTOS · CHEFES ✦", 13)
-    feedback_label.name = "Muted"
-    feedback_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    records_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+    # Pílula de moedas no canto superior direito.
+    var wallet_pill := PanelContainer.new()
+    wallet_pill.name = "WalletPill"
+    wallet_pill.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+    wallet_pill.offset_left = -252
+    wallet_pill.offset_right = -22
+    wallet_pill.offset_top = 20
+    wallet_pill.offset_bottom = 78
+    wallet_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    wallet_pill.add_theme_stylebox_override("panel",
+        _pill_style(Color(0.10, 0.30, 0.18, 0.78), Color("#ffd75e")))
+    add_child(wallet_pill)
+    var wallet_row := HBoxContainer.new()
+    wallet_row.add_theme_constant_override("separation", 10)
+    wallet_row.alignment = BoxContainer.ALIGNMENT_CENTER
+    wallet_pill.add_child(wallet_row)
+    var coin = HubWidgets.CoinIcon.new()
+    coin.name = "CoinIcon"
+    coin.custom_minimum_size = Vector2(34, 34)
+    wallet_row.add_child(coin)
+    wallet_label = _hub_label(wallet_row, "", 24, Color.WHITE)
+    wallet_label.name = "Counter"
+    wallet_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+    wallet_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+    # Botões principais suculentos no centro.
     var main_actions := VBoxContainer.new()
     main_actions.name = "PrimaryActions"
-    main_actions.add_theme_constant_override("separation", 9)
-    column.add_child(main_actions)
-    _button(main_actions, "JOGAR", _show_play_modes, 332)
-    var codex := _button(main_actions, "BESTIÁRIO", _show_bestiary, 332)
-    codex.set_meta("arcade_variant", "teal")
-    var config := _button(main_actions, "CONFIGURAÇÕES", _show_settings, 332)
-    config.set_meta("arcade_variant", "blue")
-    var exit := _button(main_actions, "SAIR", func(): get_tree().quit(), 332)
-    exit.set_meta("arcade_variant", "red")
-    exit.set_meta("compact", true)
+    main_actions.set_anchors_preset(Control.PRESET_CENTER_TOP)
+    main_actions.offset_left = -230
+    main_actions.offset_right = 230
+    main_actions.offset_top = 238
+    main_actions.alignment = BoxContainer.ALIGNMENT_CENTER
+    main_actions.add_theme_constant_override("separation", 15)
+    add_child(main_actions)
+    play_button = _button(main_actions, "JOGAR", _show_play_modes, 460)
+    play_button.name = "PlayButton"
+    play_button.custom_minimum_size = Vector2(460, 88)
+    _juicy_button(play_button, Color("#ffc93c"), Color("#d98e1d"),
+        Color.WHITE, 42, "play", Color("#57b93e"))
+    var codex := _button(main_actions, "BESTIÁRIO", _show_bestiary, 412)
+    codex.name = "BestiaryButton"
+    codex.custom_minimum_size = Vector2(412, 68)
+    _juicy_button(codex, Color("#2fbfa5"), Color("#1d8a76"),
+        Color.WHITE, 30, "book", Color("#1d8a76"))
+    var config := _button(main_actions, "CONFIGURAÇÕES", _show_settings, 412)
+    config.name = "SettingsButton"
+    config.custom_minimum_size = Vector2(412, 68)
+    _juicy_button(config, Color("#4a9fe8"), Color("#2f74b8"),
+        Color.WHITE, 28, "gear", Color("#2f74b8"))
+    var exit := _button(main_actions, "SAIR", func(): get_tree().quit(), 168)
+    exit.name = "ExitButton"
+    exit.custom_minimum_size = Vector2(168, 46)
+    _juicy_button(exit, Color("#f08a7a"), Color("#c45f4f"),
+        Color.WHITE, 20, "exit", Color("#c45f4f"))
+    # Card do Desafio do Dia no canto inferior esquerdo.
+    var daily_card := PanelContainer.new()
+    daily_card.name = "DailyCard"
+    daily_card.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+    daily_card.offset_left = 22
+    daily_card.offset_right = 402
+    daily_card.offset_top = -178
+    daily_card.offset_bottom = -22
+    var daily_style := _pill_style(Color(1.0, 0.99, 0.94, 0.95),
+        Color("#57b93e"), 22)
+    daily_style.border_width_bottom = 5
+    daily_card.add_theme_stylebox_override("panel", daily_style)
+    add_child(daily_card)
+    var daily_row := HBoxContainer.new()
+    daily_row.add_theme_constant_override("separation", 12)
+    daily_card.add_child(daily_row)
+    var calendar = HubWidgets.ButtonIcon.new()
+    calendar.name = "DailyIcon"
+    calendar.setup("calendar", Color("#2fbfa5"))
+    calendar.custom_minimum_size = Vector2(58, 58)
+    calendar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+    daily_row.add_child(calendar)
+    var daily_column := VBoxContainer.new()
+    daily_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    daily_column.add_theme_constant_override("separation", 2)
+    daily_row.add_child(daily_column)
+    var daily_title := _hub_label(daily_column, "DESAFIO DO DIA", 20,
+        Color("#2e7d32"))
+    daily_title.name = "DailyTitle"
+    daily_label = _hub_label(daily_column, "", 14, Color("#39413a"), false)
+    daily_label.name = "DailyLabel"
+    collection_label = _hub_label(daily_column, "", 14,
+        Color("#737a6d"), false)
+    collection_label.name = "CollectionLabel"
+    var daily_play := _button(daily_column, "▶ JOGAR O DESAFIO",
+        _start_daily, 196)
+    daily_play.name = "DailyPlayButton"
+    daily_play.custom_minimum_size = Vector2(196, 36)
+    daily_play.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+    daily_play.set_meta("arcade_variant", "gold")
+    VisualTheme.apply(daily_play)
+    # Selo de conteúdo no canto inferior direito.
+    var feature_pill := PanelContainer.new()
+    feature_pill.name = "FeaturePill"
+    feature_pill.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+    feature_pill.offset_left = -392
+    feature_pill.offset_right = -22
+    feature_pill.offset_top = -66
+    feature_pill.offset_bottom = -22
+    feature_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    feature_pill.add_theme_stylebox_override("panel",
+        _pill_style(Color(0.10, 0.30, 0.18, 0.66), Color("#a8e063")))
+    add_child(feature_pill)
+    var feature := _hub_label(feature_pill,
+        "✦ 10 ONDAS · 2 ATOS · EVENTOS · CHEFES ✦", 15, Color.WHITE)
+    feature.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    feature.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+    # Aviso de erro discreto sobre os botões, só quando existe.
+    feedback_label = _hub_label(self, "", 15, Color.WHITE)
+    feedback_label.name = "FeedbackToast"
+    feedback_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+    feedback_label.offset_left = -330
+    feedback_label.offset_right = 330
+    feedback_label.offset_top = -196
+    feedback_label.offset_bottom = -162
+    feedback_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    feedback_label.add_theme_constant_override("outline_size", 8)
+    feedback_label.add_theme_color_override("font_outline_color",
+        Color("#8a3b2e"))
+    feedback_label.visible = false
 
     dialog_dim = ColorRect.new()
     dialog_dim.name = "ModalBackdrop"
@@ -180,7 +488,8 @@ func _build_ui() -> void:
     dialog_box.add_theme_constant_override("separation", 13)
     scroll.add_child(dialog_box)
     _close_modal()
-    VisualTheme.apply(self)
+    # Só o modal usa o tema clássico; a hub nova tem estilo próprio.
+    VisualTheme.apply(dialog_center)
 
 func _refresh() -> void:
     if wallet_label == null:
@@ -204,6 +513,8 @@ func _refresh() -> void:
         feedback_label.text = journal.last_error
     elif not history.last_error.is_empty():
         feedback_label.text = history.last_error
+    else:
+        feedback_label.text = ""
 
 func _clear_modal() -> void:
     for child in dialog_box.get_children():
