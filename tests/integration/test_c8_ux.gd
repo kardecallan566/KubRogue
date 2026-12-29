@@ -49,24 +49,24 @@ func _run() -> void:
     check(not game.workshop_open,"workshop not accessible during combat")
     game._open_workshop()
     check(not game.workshop_open,"can't shop while fighting")
-    check(progress.credit_cube(900,150),"simulate 150 already earned coins")
-    game.director.wallet.coins = 150
+    check(progress.credit_cube(900,230),"simulate 230 already earned coins")
+    game.director.wallet.coins = 230
     game.director.phase = Director.Phase.BETWEEN
     game._open_workshop()
     check(game.workshop_open and game.workshop_center.visible,"workshop opens between waves")
     check(game.workshop_rows.size()==4,"four upgrades in two columns")
-    check(game.workshop_balance.text.contains("150"),"displays run-only currency")
+    check(game.workshop_balance.text.contains("230"),"displays run-only currency")
     game._buy_workshop_upgrade("tempo")
-    check(game.workshop.rank("tempo")==1 and progress.balance()==120,
-        "time purchase subtracts 30 durable coins")
+    check(game.workshop.rank("tempo")==1 and progress.balance()==175,
+        "time purchase subtracts 55 durable coins")
     game._buy_workshop_upgrade("lucro")
-    check(game.workshop.rank("lucro")==1 and progress.balance()==75,
-        "coin-bonus purchase debits 45 and activates rank")
+    check(game.workshop.rank("lucro")==1 and progress.balance()==95,
+        "coin-bonus purchase debits 80 and activates rank")
     check(game.workshop.coin_bonus()>0.09,"coin bonus truly enabled")
     game._buy_workshop_upgrade("escudo")
     check(game.workshop.rank("escudo")==1 and progress.balance()==50,
         "healing purchase also debits safely")
-    check(game.workshop.spent==100 and game.workshop.available(150,progress.balance())==50,
+    check(game.workshop.spent==180 and game.workshop.available(230,progress.balance())==50,
         "budget tracks minted coins minus spent")
     var total: int = int(progress.balance())
     game._buy_workshop_upgrade("tempo")

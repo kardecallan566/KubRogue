@@ -15,7 +15,8 @@ const OPTIONS := [
         "benefit":"+12 segundos na próxima onda",
         "risk":"-12 pontos de estabilidade (mínimo 1)"}
 ]
-const LAST_TRANSITION := 3
+## Pacote 1: rota oferecida apos cada onda 1-9 (transicoes 0..8).
+const LAST_TRANSITION := 8
 var seed_value := 0
 var offer_wave := -1
 var available: Array[String] = []

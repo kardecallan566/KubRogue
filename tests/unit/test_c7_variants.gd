@@ -14,18 +14,18 @@ func check(ok: bool, why: String) -> void:
 
 func _run() -> void:
     var director: SpecialDirector = SpecialDirector.new()
-    check(director.waves.size() == 5, "original five waves intact")
+    check(director.waves.size() == 10, "ten waves in two acts")
     check(director.waves[0]["types"].size() == 5, "intro wave unchanged")
     var kinds: Dictionary = {}
-    for i in range(5):
+    for i in range(10):
         var wave: Dictionary = director.waves[i]
         for kind in wave["types"]:
             kinds[String(kind)] = int(kinds.get(String(kind), 0)) + 1
-    check(int(kinds.get("golden", 0)) == 4, "four gold targets across later waves")
-    check(int(kinds.get("armored", 0)) == 3, "three armored targets across later waves")
-    check(director.waves[4]["types"].size() == 9, "boss wave common slots preserved")
+    check(int(kinds.get("golden", 0)) == 14, "fourteen fugitive gold targets from wave 2")
+    check(int(kinds.get("armored", 0)) == 12, "twelve shielded armored targets from wave 3")
+    check(director.waves[4]["types"].size() == 8, "mini-boss wave common slots preserved")
     check(SpecialDirector.BOSS_WAVE == 4 and not director.elite_spawned,
-        "boss still scheduled in fifth wave")
+        "mini-boss still scheduled in fifth wave")
 
     var wallet: SpecialWallet = SpecialWallet.new()
     var gold: Dictionary = wallet.award(99, "golden")

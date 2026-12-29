@@ -74,7 +74,7 @@ func _run() -> void:
     check(is_equal_approx(game.director.time_left,maxf(8.0,expected)),
         "time risk/benefit changes actual wave timer")
     check(game.route_status.visible,"active route visible in gameplay HUD")
-    check(game.director.waves[4]["types"].size()==9 and game.director.waves.size()==5,
+    check(game.director.waves[4]["types"].size()==8 and game.director.waves.size()==10,
         "fifth wave and mandatory 3x3 elite still intact")
     # An event may replace a spawn slot; restart must restore the original
     # C7 wave table even if the previous run followed Trilha Dourada.

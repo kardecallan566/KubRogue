@@ -16,3 +16,7 @@ exports/
 *.jks
 .env
 .env.*
+
+# Godot generated script UIDs and import metadata (clone fresco nao precisa)
+*.gd.uid
+*.import

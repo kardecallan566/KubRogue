@@ -22,7 +22,7 @@ func _run() -> void:
     var game: Game = Game.new()
     get_root().add_child(game)
     check(game.hand.get_active_texture() != null, "open/grip PNGs still load cold")
-    check(game.director.waves.size() == 5 and game.card_widgets.size() == 3,
+    check(game.director.waves.size() == 10 and game.card_widgets.size() == 3,
         "C7 running game retains boss and card UI")
     check(game.director.variant_info("golden")["coins"] == 32, "special wallet connected")
     game.queue_free()

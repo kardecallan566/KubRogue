@@ -16,7 +16,7 @@ func _run() -> void:
     get_root().add_child(stage)
     check(stage.hand is Control, "preserves 2D cursor")
     check(stage.camera != null and stage.camera.projection == Camera3D.PROJECTION_ORTHOGONAL, "preserves fixed camera")
-    check(stage.director.waves.size() == 5, "five wave sequence")
+    check(stage.director.waves.size() == 10, "ten wave sequence")
     check(stage.actors.size() == 1, "first 2x2 spawned")
     var first_id: int = int(stage.actors.keys()[0])
     check(stage.actors[first_id]["cube"].cubies.size() == 8, "real compact 2x2 in stage")

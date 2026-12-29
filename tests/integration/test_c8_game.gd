@@ -39,7 +39,7 @@ func _run() -> void:
     challenge.select_mode("normal")
     var game: Game = Game.new()
     get_root().add_child(game)
-    check(game.save_ready and game.director.waves.size() == 5, "existing five-wave run works")
+    check(game.save_ready and game.director.waves.size() == 10, "existing ten-wave run works")
     check(game.hand.get_active_texture() != null and game.card_widgets.size() == 3,
         "approved 2D hand and ability cards remain")
     check(game.journal.run_active, "contracts activated on the run")
@@ -57,12 +57,12 @@ func _run() -> void:
             await game.solve_actor_move(id)
             loops += 1
         check(not game.actors.has(id), "solved real apprentice")
-    check(journal.run_solved == 4 and journal.completed_contracts() == 1,
-        "four actual solves complete first contract")
-    check(progress.balance() == 60, "four cubes credited 40 plus one 20-coin contract")
+    check(journal.run_solved == 4 and journal.completed_contracts() == 0,
+        "four actual solves advance the 12-cube contract")
+    check(progress.balance() == 40, "four cubes credited 40, contract not due yet")
     check(journal.solved_count("apprentice") == 4, "only durably credited cubes count")
     check(game.pending_credits.is_empty(), "no duplicate or failed payments")
-    check(game.contract_label.text.contains("1/3"), "HUD updates contract success")
+    check(game.contract_label.text.contains("0/3"), "HUD keeps contract progress visible")
     game.queue_free()
     await process_frame
     var stored: Journal = Journal.new()

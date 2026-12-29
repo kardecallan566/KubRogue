@@ -1,11 +1,18 @@
 extends "res://scripts/c3/roguelite_director.gd"
-## C7: new cubie variants in waves 2–5, preserving the elite slot in wave 5.
+## Pacote 1: especiais nas 10 ondas. Dourado estreia na onda 2 (Fugitivo),
+## Blindado na onda 3 (escudo), Mestre 4x4 na onda 4, Tita 5x5 na onda 8 e
+## como chefe final da onda 10 junto da elite. Mini-chefe da onda 5: elite.
 const SpecialWallet = preload("res://scripts/c7/special_wallet.gd")
 const SPECIAL_WAVES := {
-    1: {1:"golden"},
-    2: {2:"armored", 6:"golden"},
-    3: {3:"golden", 8:"armored", 10:"master4"},
-    4: {1:"golden", 5:"armored", 7:"master5"}
+    1: {2:"golden"},
+    2: {2:"armored", 5:"golden"},
+    3: {3:"golden", 4:"armored", 6:"master4"},
+    4: {2:"golden", 4:"armored", 7:"golden"},
+    5: {2:"armored", 3:"golden", 5:"master4", 8:"golden"},
+    6: {2:"armored", 3:"golden", 6:"master4", 7:"armored", 8:"golden"},
+    7: {1:"armored", 3:"golden", 6:"master5", 7:"armored"},
+    8: {2:"armored", 3:"golden", 5:"armored", 6:"master4", 8:"golden"},
+    9: {2:"armored", 3:"golden", 6:"armored", 7:"golden"}
 }
 const KIND_INFO := {
     "apprentice": {"label":"Aprendiz", "depth_min":2, "depth_max":4, "coins":10, "xp":1},
@@ -27,6 +34,9 @@ func _init(upgrades = null) -> void:
         var positions: Dictionary = SPECIAL_WAVES[wave_id]
         for slot in positions:
             kinds[int(slot)] = String(positions[slot])
+    # Chefe final: Tita 5x5 entra aos 18s, elite 3x3 aos 45s; os dois
+    # precisam ser resolvidos para vencer.
+    boss_plan = {BOSS_WAVE: ["elite"], FINAL_WAVE: ["master5", "elite"]}
 
 func variant_info(kind: String) -> Dictionary:
     return KIND_INFO.get(kind, KIND_INFO["apprentice"]).duplicate(true)

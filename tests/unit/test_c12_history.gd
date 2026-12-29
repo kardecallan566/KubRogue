@@ -21,7 +21,7 @@ func sample(id: int, victory: bool = true, stability: int = 80,
         "run_id":id, "result":"victory" if victory else "defeat",
         "mode":"daily" if id%2==0 else "normal",
         "date":"2026-10-14", "seed":12345,
-        "finished_at":"2026-10-14T07:12:00", "wave":5 if victory else 3,
+        "finished_at":"2026-10-14T07:12:00", "wave":10 if victory else 3,
         "cubes":18, "coins":315, "xp":22, "combo":combo,
         "contracts":contracts, "fevers":2, "skills":4,
         "stability":stability

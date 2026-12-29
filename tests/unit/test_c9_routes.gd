@@ -16,7 +16,7 @@ func _run() -> void:
     var b: Routes = Routes.new()
     a.begin_run(20770102)
     b.begin_run(20770102)
-    for wave in range(4):
+    for wave in range(9):
         var p: Array[String] = a.prepare(wave)
         var q: Array[String] = b.prepare(wave)
         check(p == q and p.size() == 2 and p[0] != p[1],
@@ -28,7 +28,7 @@ func _run() -> void:
         check(b.choose(q[0]), "mirrored decision accepted")
         a.clear_after_wave()
         b.clear_after_wave()
-    check(a.prepare(4).is_empty(), "no routes after wave five")
+    check(a.prepare(9).is_empty(), "no routes after the final wave")
     a.begin_run(4004)
     a.prepare(0)
     check(a.skip() and a.decided and not a.skip(),"skip is safe and one-time")

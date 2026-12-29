@@ -1,10 +1,11 @@
-name: KubRogue C0-C13 - Godot 4.7.2 validation
+name: KubRogue C0-C13 + Pacote1 - Godot 4.7.2 validation
 
 on:
   push:
     branches:
       - main
       - 'dev/checkpoint-**'
+      - 'dev/pacote1-**'
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -126,7 +127,7 @@ jobs:
       - name: C2 multi-actor wave scene and rewards
         run: timeout 120s godot --headless --path . --script res://tests/integration/test_c2_stage.gd
 
-      - name: C3 five waves, elite spawn, progression and rewards
+      - name: C3 ten waves, boss spawn, progression and rewards
         run: timeout 90s godot --headless --path . --script res://tests/unit/test_c3_rules.gd
 
       - name: C3 playable scene, card pause and real boss rotations
@@ -288,6 +289,20 @@ jobs:
           set -eo pipefail
           timeout 120s godot --headless --path . --script res://tests/integration/test_c13_hub.gd 2>&1 | tee /tmp/c13-ui.log
           if grep -Eq 'SCRIPT ERROR:|Parse Error:|Compile Error:|ERROR:|C13 UI FAIL:' /tmp/c13-ui.log; then exit 1; fi
+
+      - name: Pacote1 mechanics, events and long-run economy
+        shell: bash
+        run: |
+          set -eo pipefail
+          timeout 90s godot --headless --path . --script res://tests/unit/test_pacote1_mecanicas.gd 2>&1 | tee /tmp/pacote1-unit.log
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Compile Error:|ERROR:|PACOTE1 UNIT FAIL:' /tmp/pacote1-unit.log; then exit 1; fi
+
+      - name: Pacote1 active mechanics in the real C12 stage
+        shell: bash
+        run: |
+          set -eo pipefail
+          timeout 120s godot --headless --path . --script res://tests/integration/test_pacote1_game.gd 2>&1 | tee /tmp/pacote1-game.log
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Compile Error:|ERROR:|PACOTE1 STAGE FAIL:' /tmp/pacote1-game.log; then exit 1; fi
 
       - name: Windows Desktop export preset validation
         shell: bash

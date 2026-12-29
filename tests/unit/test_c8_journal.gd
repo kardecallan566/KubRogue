@@ -21,32 +21,35 @@ func _run() -> void:
     check(not service.record_cube("apprentice", -1, 1), "invalid run rejected")
     service.begin_run(1)
     check(service.contract_status().size() == 3, "three independent contracts")
-    for id in range(1, 5):
+    for id in range(1, 13):
         var out: Dictionary = service.register_solve("apprentice", id)
-        check(int(out["bonus"]) == (20 if id == 4 else 0), "four cubes give one 20-coin reward")
-    check(int(service.register_solve("apprentice", 4)["bonus"]) == 0,
+        check(int(out["bonus"]) == (50 if id == 12 else 0), "twelve cubes give one 50-coin reward")
+    check(int(service.register_solve("apprentice", 12)["bonus"]) == 0,
         "repeating a cube never duplicates contract bonus")
     check(service.completed_contracts() == 1, "first contract done")
-    check(service.register_solve("golden", 5)["bonus"] == 0, "one rare is insufficient")
-    check(service.register_solve("armored", 6)["bonus"] == 35, "second rare pays one bonus")
-    check(service.register_solve("master4", 7)["bonus"] == 60, "first large puzzle pays 60")
-    check(service.register_solve("master5", 8)["bonus"] == 0, "large contract cannot pay again")
-    check(service.completed_contracts() == 3 and service.run_bonus_total == 115,
-        "bonus cap of 115 per run")
-    check(service.record_cube("master4", 1, 7), "first discovery persisted")
-    check(service.record_cube("master4", 1, 7), "same cube event idempotent")
-    check(service.record_cube("master5", 1, 8), "second discovery persisted")
+    check(service.register_solve("golden", 13)["bonus"] == 0, "one rare is insufficient")
+    check(service.register_solve("armored", 14)["bonus"] == 0, "two rares still insufficient")
+    check(service.register_solve("master4", 15)["bonus"] == 0, "first large puzzle alone pays nothing")
+    check(service.register_solve("master5", 16)["bonus"] == 120, "second large puzzle pays 120")
+    check(service.register_solve("golden", 17)["bonus"] == 0, "fifth special still insufficient")
+    check(service.register_solve("armored", 18)["bonus"] == 80, "sixth special pays 80")
+    check(service.completed_contracts() == 3 and service.run_bonus_total == 250,
+        "bonus cap of 250 per long run")
+    check(service.record_cube("master4", 1, 15), "first discovery persisted")
+    check(service.record_cube("master4", 1, 15), "same cube event idempotent")
+    check(service.record_cube("master5", 1, 16), "second discovery persisted")
     check(service.discovery_total() == 2 and service.solved_count("master4") == 1,
         "discovery counters correct")
     var reload: Journal = Journal.new()
     reload.configure(Store.new(path))
     check(reload.discovery_total() == 2 and reload.solved_count("master5") == 1,
         "journal survives application restart")
-    check(reload.record_cube("master4", 1, 7) and reload.solved_count("master4") == 1,
+    check(reload.record_cube("master4", 1, 15) and reload.solved_count("master4") == 1,
         "dedupe survives reload")
     reload.begin_run(2)
     check(reload.completed_contracts() == 0, "new run resets temporary objectives")
-    check(reload.register_solve("master5", 10)["bonus"] == 60, "new run rewards new objectives")
+    check(reload.register_solve("master5", 10)["bonus"] == 0, "new run needs two large puzzles again")
+    check(reload.register_solve("master4", 11)["bonus"] == 120, "new run rewards new objectives")
     check(reload.solved_count("master5") == 1, "new run never clears permanent discoveries")
     service.free()
     reload.free()

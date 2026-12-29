@@ -52,13 +52,14 @@ func _run() -> void:
     challenge.select_mode("daily", "2026-10-13")
     var game: Game = Game.new()
     get_root().add_child(game)
-    check(game.save_ready and game.director.waves.size() == 5, "five-wave gameplay ready")
+    check(game.save_ready and game.director.waves.size() == 10, "ten-wave gameplay ready")
     check(game.hand.get_active_texture() != null, "approved 2D cursor still loads")
     check(game.card_widgets.size() == 3 and game.reroll_button != null, "C5/C6 skills intact")
     var initial_seed := game.run_seed
     check(initial_seed == challenge.daily_seed("2026-10-13"), "daily seed unchanged")
 
     _next_wave(game) # Wave 2
+    _spawn_next(game)
     _spawn_next(game) # Golden
     var gold_id := _first_kind(game, "golden")
     check(gold_id >= 0, "gold target spawns in wave 2")
@@ -92,7 +93,7 @@ func _run() -> void:
         check(not game.actors.has(armored_id), "armored real 2x2 can be solved")
         check(progress.balance() >= 62, "gold + armor both credited durably")
 
-    check(game.director.waves[4]["types"].size() == 9,
+    check(game.director.waves[4]["types"].size() == 8,
         "elite wave retains original reserve and required victory")
     game.queue_free()
     await process_frame
