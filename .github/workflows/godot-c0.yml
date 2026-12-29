@@ -318,6 +318,13 @@ jobs:
           timeout 90s godot --headless --path . --script res://tests/unit/test_pacote2_cartas.gd 2>&1 | tee /tmp/pacote2-cartas.log
           if grep -Eq 'SCRIPT ERROR:|Parse Error:|Compile Error:|ERROR:|PACOTE2 CARTAS FAIL:' /tmp/pacote2-cartas.log; then exit 1; fi
 
+      - name: Hub jardim ensolarado (Conceito A)
+        shell: bash
+        run: |
+          set -eo pipefail
+          timeout 120s godot --headless --path . --script res://tests/integration/test_hub_jardim.gd 2>&1 | tee /tmp/hub-jardim.log
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Compile Error:|ERROR:|HUB JARDIM FAIL:' /tmp/hub-jardim.log; then exit 1; fi
+
       - name: Windows Desktop export preset validation
         shell: bash
         run: |
