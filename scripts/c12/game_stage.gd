@@ -156,6 +156,13 @@ var seen_hints: Dictionary = {}
 var mouse_was_pressed := false
 var trail_ghosts: Array[Dictionary] = []
 var mechanics_rng := RandomNumberGenerator.new()
+# Pacote 2: cartas novas (regras em run_build, efeitos aqui).
+var freeze_timer := 0.0 # Congelar o tempo: relogio da onda parado
+var _music_intensity := -1.0 # Pacote 2: camada percussiva da musica
+var magnet_sound_clock := 0.0
+const FREE_TURN_DURATION := 0.14 # giro gratis (Mao dupla/Bomba) mais rapido
+const BOMB_MAX_CHAIN := 3 # guarda anti-loop da cadeia de explosoes
+const RAIN_COIN_CAP := 9 # teto de moedas no campo (evento + carta)
 
 const SPAWN_POINTS := [
     Vector2(-4.4, -2.0), Vector2(-3.1, 1.7),
@@ -172,6 +179,9 @@ func _ready() -> void:
     journal = get_node("/root/KubeJournal") as JournalScript
     history = get_node("/root/KubeHistory") as HistoryScript
     phase = PhaseCatalog.selected()
+    var audio := get_node("/root/KubeAudio")
+    audio.set_theme(String(phase.get("id", "jardim")))
+    audio.set_intensity(0.0)
     _build_light_and_camera()
     _build_hud()
     build = Build.new()
@@ -248,8 +258,13 @@ func _start_wave_effects() -> void:
     rain_clock = 0.0
     giant_timer = 2.5 if current_event == "gigante" else -1.0
     weak_timer = 6.0
+    freeze_timer = 0.0
+    if build != null:
+        build.refill_mirror_charges() # Espelho: cargas renovam a cada onda
     _clear_weak_point()
     _wave_banner()
+    if not current_event.is_empty():
+        _sound("event")
 
 func _clear_weak_point() -> void:
     weak_target_id = -1
@@ -275,7 +290,7 @@ func _collect_weak_point() -> void:
     _clear_weak_point()
     weak_timer = 0.0
     if _credit_bonus(Mechanics.WEAK_POINT_COINS, 6000):
-        _sound("coins")
+        _sound("weak_point")
         _spark(root.position + Vector3(0, 1.2, 0), "coins",
             "PONTO FRACO +%d" % Mechanics.WEAK_POINT_COINS)
         message_label.text = "Ponto fraco atingido! +%d moedas." % Mechanics.WEAK_POINT_COINS
@@ -301,11 +316,17 @@ func _fly_coins(world: Vector3) -> void:
         tween.tween_property(coin, "modulate:a", 0.25, 0.62 + 0.07 * n)
         tween.chain().tween_callback(coin.queue_free)
 
-func _spawn_rain_coin() -> void:
+## Moeda coletavel (+5). Sem origem: posicao aleatoria (evento Chuva).
+## Com origem: nasce ao redor do cubo resolvido (carta Chuva de moedas).
+func _spawn_rain_coin(origin: Variant = null) -> void:
     var root := Node3D.new()
     root.name = "RainCoin"
     var point := Vector2(mechanics_rng.randf_range(-4.2, 4.2),
         mechanics_rng.randf_range(-2.1, 2.1))
+    if origin is Vector3:
+        point = Mechanics.clamp_field(Vector2(
+            origin.x + mechanics_rng.randf_range(-0.85, 0.85),
+            origin.z + mechanics_rng.randf_range(-0.6, 0.6)))
     root.position = Vector3(point.x, 2.4, point.y)
     add_child(root)
     var disc := MeshInstance3D.new()
@@ -379,6 +400,36 @@ func _tick_mechanics(delta: float, ground: Variant) -> void:
                     _spawn_trail_ghost(root.position)
             else:
                 root.rotation.y = 0.0
+    # Ima de cubos (Pacote 2): cubos proximos deslizam ate o cursor.
+    # Nao arrasta resolvido/premiado, cubo girando nem o Dourado travado;
+    # para a 0.55 do cursor (sem orbitar) e nunca sai do campo. Contra o
+    # Fugitivo o puxao disputa com a fuga: rank 3 quase cancela, sem travar.
+    magnet_sound_clock = maxf(0.0, magnet_sound_clock - delta)
+    if build != null and build.magnet_strength() > 0.0 and ground is Vector3:
+        var pulled := false
+        for id in actors.keys():
+            var item: Dictionary = actors[id]
+            var cube: CubeBase = item["cube"]
+            if bool(item["awarded"]) or cube.is_solved() or cube.movement_busy:
+                continue
+            if animation_clock < float(item.get("locked_until", 0.0)):
+                continue
+            var root: Node3D = item["root"]
+            var pos := Vector2(root.position.x, root.position.z)
+            var distance := pos.distance_to(cursor)
+            if distance <= 0.55 or distance > build.magnet_radius():
+                continue
+            var step := minf(build.magnet_strength() * delta, distance - 0.55)
+            pos = Mechanics.clamp_field(pos + (cursor - pos).normalized() * step)
+            root.position.x = pos.x
+            root.position.z = pos.y
+            item["home"] = pos
+            pulled = true
+        if pulled and magnet_sound_clock <= 0.0:
+            magnet_sound_clock = 1.5
+            _sound("magnet")
+            if not _reduced_particles():
+                _spark(Vector3(cursor.x, 0.6, cursor.y), "turn")
     for i in range(trail_ghosts.size() - 1, -1, -1):
         var ghost: Dictionary = trail_ghosts[i]
         ghost["age"] = float(ghost["age"]) + delta
@@ -756,7 +807,7 @@ func _build_hud() -> void:
     hud_pills.append(skills_panel)
     skill_slots = GridContainer.new()
     skill_slots.name = "ActiveSkillIcons"
-    skill_slots.columns = 8
+    skill_slots.columns = 10 # ate 10 escolhas/run = 10 cartas ativas (Pacote 2)
     skill_slots.add_theme_constant_override("h_separation", 6)
     skill_slots.add_theme_constant_override("v_separation", 6)
     skills_panel.add_child(skill_slots)
@@ -1382,9 +1433,17 @@ func _reroll_cards() -> void:
 func _choose_card(index: int) -> void:
     if not offers_open or index < 0 or index >= build.current_offer.size():
         return
-    if not build.select_card(build.current_offer[index]):
+    var chosen_id: String = build.current_offer[index]
+    if not build.select_card(chosen_id):
         return
     _sound("tap")
+    if chosen_id == "espelho_magico":
+        _sound("mirror")
+        message_label.text = "🪞 Espelho mágico: %d carga(s) — o próximo cubo resolvido paga o dobro!" \
+            % build.mirror_charges
+    elif chosen_id == "ima_cubos":
+        _sound("magnet")
+        message_label.text = "🧲 Ímã de cubos ativo: cubos próximos deslizam até o cursor!"
     _spark(Vector3.ZERO, "level", "HABILIDADE MELHORADA")
     card_overlay.visible = false
     card_center.visible = false
@@ -1870,6 +1929,16 @@ func _process(delta: float) -> void:
         if just_ended:
             message_label.text = "FEVER encerrado. Encadeie mais cubos!"
             _sound("tap")
+    # Pacote 2: intensidade musical — Fever ou ultimos 10s = total;
+    # mini-chefe/chefe = tensao media; resto = tema limpo.
+    var target_intensity := 0.0
+    if playing and (fever.active() or director.time_left <= 10.0):
+        target_intensity = 1.0
+    elif playing and (director.wave_index + 1) in [5, 10]:
+        target_intensity = 0.55
+    if absf(target_intensity - _music_intensity) > 0.01:
+        _music_intensity = target_intensity
+        get_node("/root/KubeAudio").set_intensity(target_intensity)
     if is_instance_valid(hand):
         hand.follow_pointer(mouse)
         hand.visible = inside and not on_ui and playing
@@ -1923,7 +1992,14 @@ func _process(delta: float) -> void:
 
     if not playing:
         return
-    director.tick(delta)
+    # Congelar o tempo: so o relogio da onda para (director.tick). Fever,
+    # animacoes, mecanicas e o jogador seguem normais.
+    if freeze_timer > 0.0:
+        freeze_timer = maxf(0.0, freeze_timer - delta)
+        if freeze_timer == 0.0:
+            message_label.text = "❄ O tempo voltou a correr!"
+    else:
+        director.tick(delta)
     _spawn_one_if_possible()
     if pressed_edge and ground is Vector3 and not on_ui:
         var collected_coin := false
@@ -1974,12 +2050,12 @@ func solve_actor_move(id: int) -> void:
         if is_instance_valid(hand):
             hand.celebrate_gesture()
         if broke:
-            _sound("elite")
+            _sound("shield_break")
             _spark(item["root"].position + Vector3(0, cube.position.y, 0),
                 "elite", "ESCUDO QUEBRADO!")
             message_label.text = "Escudo quebrado! Agora gire o Blindado."
         else:
-            _sound("tap")
+            _sound("shield_crack")
             _spark(item["root"].position + Vector3(0, cube.position.y, 0),
                 "hit", "RACHOU %d/%d" % [shield.cracks, Mechanics.SHIELD_CLICKS])
             message_label.text = "Escudo rachando: %d/%d cliques — não pare!" % [
@@ -1992,7 +2068,7 @@ func solve_actor_move(id: int) -> void:
         item["locked_until"] = animation_clock + Mechanics.FUGITIVE_LOCK_SECONDS
         if is_instance_valid(hand):
             hand.celebrate_gesture()
-        _sound("coins")
+        _sound("fugitive_lock")
         _spark(item["root"].position + Vector3(0, cube.position.y, 0),
             "coins", "TRAVADO!")
         message_label.text = "Dourado travado por %ds — resolva agora!" % \
@@ -2017,87 +2093,227 @@ func solve_actor_move(id: int) -> void:
     if not is_inside_tree() or not actors.has(id):
         action_locked = false
         return
+    var origin_pos: Vector3 = item["root"].position
     if cube.is_solved() and not bool(item["awarded"]):
-        var fever_event: Dictionary = fever.on_solve(id)
-        combo_streak = fever.streak
-        last_solve_time = animation_clock
-        best_combo_in_run = maxi(best_combo_in_run,combo_streak)
-        if bool(fever_event.get("started",false)):
-            _sound("level")
-            _spark(item["root"].position + Vector3(0.0,cube.position.y + 0.4,0.0),
-                "coins","✦ FEVER ATIVADO! ✦")
-            _shake()
-        elif bool(fever_event.get("refreshed",false)):
-            _spark(item["root"].position + Vector3(0.0,cube.position.y + 0.4,0.0),
-                "coins","FEVER +3 s")
-        var recovered: float = float(fever_event.get("seconds",0.0))
-        if recovered > 0.0:
-            director.time_left = minf(director.wave_start_duration + FeverEngine.MAX_SECONDS_PER_WAVE,
-                director.time_left + recovered)
-        director.money_modifier = minf(1.5, build.money_bonus(combo_streak)
-            + progress.coin_bonus() + workshop.coin_bonus()
-            + routes.coin_bonus(director.wave_index) + fever.coin_bonus()
-            + PhaseCatalog.coin_bonus(String(phase.get("id", "jardim"))))
-        var reward: Dictionary = director.resolve_cube(id)
-        if not reward.is_empty():
-            item["awarded"] = true
-            build.register_xp(director.wallet.xp)
-            # Completing a contract increases THIS cube's payout atomically:
-            # one credit_cube transaction means no second bonus payout.
-            var contract: Dictionary = journal.register_solve(String(item["kind"]), id)
-            var extra: int = int(contract["bonus"])
-            if extra > 0:
-                reward["coins"] = int(reward["coins"]) + extra
-                director.wallet.coins += extra
-            var saved: bool = progress.credit_cube(id, int(reward["coins"]))
-            var solved_pos: Vector3 = item["root"].position
-            var solved_kind: String = String(item["kind"])
-            if saved:
-                journal.record_cube(String(item["kind"]), int(progress.data["run_number"]), id)
-                _sound("solved")
-                _sound("coins")
-                _spark(item["root"].position + Vector3(0.0, cube.position.y, 0.0),
-                    "solved", "+%d moedas  +%d XP" % [int(reward["coins"]), int(reward["xp"])])
-                if not _reduced_particles():
-                    _spark(solved_pos + Vector3(0.5, cube.position.y + 0.3, 0.3), "coins")
-                    _spark(solved_pos + Vector3(-0.5, cube.position.y + 0.3, -0.3), "level")
-                    _fly_coins(solved_pos)
-                    if fever_label != null:
-                        fever_label.pivot_offset = fever_label.size * 0.5
-                        var pulse := create_tween()
-                        pulse.tween_property(fever_label, "scale", Vector2(1.22, 1.22), 0.09)
-                        pulse.tween_property(fever_label, "scale", Vector2.ONE, 0.16)
-                message_label.text = "%s resolvido! +%d moedas salvas · +%d XP" % [
-                    String(director.variant_info(item["kind"])["label"]),
-                    int(reward["coins"]), int(reward["xp"])
-                ]
-                if extra > 0:
-                    message_label.text += " · CONTRATO +%d!" % extra
-                if fever.active():
-                    message_label.text += " · FEVER x%d  +20%% moedas" % combo_streak
-            else:
-                _sound("error")
-                pending_credits[id] = int(reward["coins"])
-                pending_kinds[id] = String(item["kind"])
-                paused = true
-                message_label.text = "Falha ao salvar +%d moedas. Use 'Tentar salvar'." % int(reward["coins"])
-            _remove_actor(id)
-            if saved and Mechanics.splits(solved_kind, director.wave_index):
-                for side in [-1.0, 1.0]:
-                    var child_ticket: Dictionary = director.add_dynamic_actor(
-                        Mechanics.SPLIT_CHILD_KIND)
-                    if not child_ticket.is_empty():
-                        var child_pos := Mechanics.clamp_field(Vector2(
-                            solved_pos.x + side * 0.95, solved_pos.z + 0.38))
-                        _spawn_actor(child_ticket, child_pos, {"child": true})
-                _sound("spawn")
-                message_label.text = "Dividiu! Resolva os 2 cubinhos para fechar a onda."
+        await _resolve_solved_actor(id, 0)
+    # Mao dupla (Pacote 2): conta o giro do jogador mesmo se ele resolveu;
+    # o vizinho mais proximo ganha 1 giro gratis animado. Sem vizinho
+    # elegivel, o giro se perde. Nunca roda com credito pendente/pausa.
+    var double_due := build.record_double_hand_turn()
+    if double_due and is_inside_tree() and pending_credits.is_empty() \
+            and director.phase == WaveRules.Phase.RUNNING:
+        await _double_hand_turn(id, origin_pos)
     action_locked = false
     if pending_credits.is_empty() and director.ready_to_finish():
         _finish_wave()
     elif pending_credits.is_empty() and build.pending > 0:
         _show_cards()
     _update_hud()
+
+## Giro gratis (Mao dupla/Bomba) so vale em cubo "girável": nada de premiado,
+## resolvido, girando, Blindado com escudo intacto ou Dourado destravado --
+## as mecanicas do Pacote 1 continuam pedindo o clique do jogador.
+func _free_turn_eligible(id: int) -> bool:
+    if not actors.has(id):
+        return false
+    var item: Dictionary = actors[id]
+    var cube: CubeBase = item["cube"]
+    return not bool(item["awarded"]) and not cube.is_solved() \
+        and not cube.movement_busy and not _needs_click_action(id)
+
+## Aplica giros gratis animados; se o cubo fechar, a recompensa flui pela
+## mesma resolucao do giro do jogador (fever/contrato/divisao/credito unico).
+func _apply_free_turns(id: int, turns: int, chain_depth: int) -> void:
+    for n in range(turns):
+        if not is_inside_tree() or not _free_turn_eligible(id):
+            return
+        if not pending_credits.is_empty() \
+                or director.phase != WaveRules.Phase.RUNNING:
+            return
+        var item: Dictionary = actors[id]
+        var cube: CubeBase = item["cube"]
+        _sound("turn")
+        _spark(item["root"].position + Vector3(0, cube.position.y, 0), "turn")
+        await cube.solve_next_move(FREE_TURN_DURATION)
+        if not is_inside_tree() or not actors.has(id):
+            return
+        if cube.is_solved():
+            break
+    if actors.has(id):
+        var item: Dictionary = actors[id]
+        var cube: CubeBase = item["cube"]
+        if cube.is_solved() and not bool(item["awarded"]):
+            await _resolve_solved_actor(id, chain_depth)
+
+func _double_hand_turn(player_id: int, origin: Vector3) -> void:
+    var best_id := -1
+    var best_distance := INF
+    for nid in actors.keys():
+        if int(nid) == player_id or not _free_turn_eligible(int(nid)):
+            continue
+        var root: Node3D = actors[nid]["root"]
+        var distance := Vector2(origin.x, origin.z).distance_to(
+            Vector2(root.position.x, root.position.z))
+        if distance < best_distance:
+            best_distance = distance
+            best_id = int(nid)
+    if best_id < 0:
+        return
+    var target: Dictionary = actors[best_id]
+    var target_cube: CubeBase = target["cube"]
+    _spark(target["root"].position + Vector3(0, target_cube.position.y + 0.4, 0),
+        "level", "✋ MÃO DUPLA!")
+    message_label.text = "Mão dupla! O vizinho mais próximo girou de graça."
+    await _apply_free_turns(best_id, 1, 0)
+
+## Resolucao completa de um cubo fechado, reutilizada pelo giro do jogador,
+## pela Mao dupla e pela cadeia do Cubo bomba. Um unico credit_cube por cubo
+## (contrato e Espelho entram no mesmo pagamento); pending_credits intacto.
+## chain_depth limita a cadeia de explosoes (guarda anti-loop).
+func _resolve_solved_actor(id: int, chain_depth: int) -> void:
+    if not actors.has(id):
+        return
+    var item: Dictionary = actors[id]
+    var cube: CubeBase = item["cube"]
+    if bool(item["awarded"]) or not cube.is_solved():
+        return
+    var fever_event: Dictionary = fever.on_solve(id)
+    combo_streak = fever.streak
+    last_solve_time = animation_clock
+    best_combo_in_run = maxi(best_combo_in_run,combo_streak)
+    var froze_for := 0.0
+    if bool(fever_event.get("started",false)):
+        _sound("level")
+        _spark(item["root"].position + Vector3(0.0,cube.position.y + 0.4,0.0),
+            "coins","✦ FEVER ATIVADO! ✦")
+        _shake()
+        # Congelar o tempo: ativar o Fever para o relogio da onda.
+        froze_for = build.freeze_seconds()
+        if froze_for > 0.0:
+            freeze_timer = maxf(freeze_timer, froze_for)
+            _sound("freeze")
+            _spark(item["root"].position + Vector3(0.0,cube.position.y + 0.9,0.0),
+                "level","❄ TEMPO CONGELADO %ds!" % int(froze_for))
+    elif bool(fever_event.get("refreshed",false)):
+        _spark(item["root"].position + Vector3(0.0,cube.position.y + 0.4,0.0),
+            "coins","FEVER +3 s")
+    var recovered: float = float(fever_event.get("seconds",0.0))
+    if recovered > 0.0:
+        director.time_left = minf(director.wave_start_duration + FeverEngine.MAX_SECONDS_PER_WAVE,
+            director.time_left + recovered)
+    director.money_modifier = minf(1.5, build.money_bonus(combo_streak)
+        + progress.coin_bonus() + workshop.coin_bonus()
+        + routes.coin_bonus(director.wave_index) + fever.coin_bonus()
+        + PhaseCatalog.coin_bonus(String(phase.get("id", "jardim"))))
+    var reward: Dictionary = director.resolve_cube(id)
+    if reward.is_empty():
+        return
+    item["awarded"] = true
+    build.register_xp(director.wallet.xp)
+    # Completing a contract increases THIS cube's payout atomically:
+    # one credit_cube transaction means no second bonus payout.
+    var contract: Dictionary = journal.register_solve(String(item["kind"]), id)
+    var extra: int = int(contract["bonus"])
+    if extra > 0:
+        reward["coins"] = int(reward["coins"]) + extra
+        director.wallet.coins += extra
+    # Espelho magico: consome 1 carga e dobra o total deste cubo no mesmo
+    # credit_cube (sem segundo pagamento; se salvar falhar, o pendente ja
+    # guarda o valor dobrado).
+    var mirror_used := build.consume_mirror()
+    if mirror_used:
+        var mirror_extra: int = int(reward["coins"])
+        reward["coins"] = int(reward["coins"]) + mirror_extra
+        director.wallet.coins += mirror_extra
+        _sound("mirror")
+    var saved: bool = progress.credit_cube(id, int(reward["coins"]))
+    var solved_pos: Vector3 = item["root"].position
+    var solved_kind: String = String(item["kind"])
+    if saved:
+        journal.record_cube(String(item["kind"]), int(progress.data["run_number"]), id)
+        _sound("solved")
+        _sound("coins")
+        _spark(item["root"].position + Vector3(0.0, cube.position.y, 0.0),
+            "solved", "+%d moedas  +%d XP" % [int(reward["coins"]), int(reward["xp"])])
+        if mirror_used:
+            _spark(solved_pos + Vector3(0.0, cube.position.y + 0.7, 0.0),
+                "coins", "🪞 ESPELHO MÁGICO x2!")
+        if not _reduced_particles():
+            _spark(solved_pos + Vector3(0.5, cube.position.y + 0.3, 0.3), "coins")
+            _spark(solved_pos + Vector3(-0.5, cube.position.y + 0.3, -0.3), "level")
+            _fly_coins(solved_pos)
+            if fever_label != null:
+                fever_label.pivot_offset = fever_label.size * 0.5
+                var pulse := create_tween()
+                pulse.tween_property(fever_label, "scale", Vector2(1.22, 1.22), 0.09)
+                pulse.tween_property(fever_label, "scale", Vector2.ONE, 0.16)
+        message_label.text = "%s resolvido! +%d moedas salvas · +%d XP" % [
+            String(director.variant_info(item["kind"])["label"]),
+            int(reward["coins"]), int(reward["xp"])
+        ]
+        if extra > 0:
+            message_label.text += " · CONTRATO +%d!" % extra
+        if mirror_used:
+            message_label.text += " · 🪞 ESPELHO x2!"
+        if froze_for > 0.0:
+            message_label.text += " · ❄ relógio congelado %ds" % int(froze_for)
+        if fever.active():
+            message_label.text += " · FEVER x%d  +20%% moedas" % combo_streak
+        # Chuva de moedas: moedas coletaveis (+5) ao redor do cubo resolvido,
+        # somando com o evento de onda ate o teto do campo.
+        var rain_count := build.rain_coins_per_solve()
+        if rain_count > 0:
+            var spawned_rain := 0
+            for n in range(rain_count):
+                if rain_coins.size() >= RAIN_COIN_CAP:
+                    break
+                _spawn_rain_coin(solved_pos)
+                spawned_rain += 1
+            if spawned_rain > 0:
+                message_label.text += " · ☔ +%d moeda(s) no campo!" % spawned_rain
+    else:
+        _sound("error")
+        pending_credits[id] = int(reward["coins"])
+        pending_kinds[id] = String(item["kind"])
+        paused = true
+        message_label.text = "Falha ao salvar +%d moedas. Use 'Tentar salvar'." % int(reward["coins"])
+    _remove_actor(id)
+    if saved and Mechanics.splits(solved_kind, director.wave_index):
+        for side in [-1.0, 1.0]:
+            var child_ticket: Dictionary = director.add_dynamic_actor(
+                Mechanics.SPLIT_CHILD_KIND)
+            if not child_ticket.is_empty():
+                var child_pos := Mechanics.clamp_field(Vector2(
+                    solved_pos.x + side * 0.95, solved_pos.z + 0.38))
+                _spawn_actor(child_ticket, child_pos, {"child": true})
+        _sound("split")
+        message_label.text = "Dividiu! Resolva os 2 cubinhos para fechar a onda."
+    # Cubo bomba: vizinhos no raio (inclusive os cubinhos da divisao) ganham
+    # giros gratis e podem resolver em cadeia, ate BOMB_MAX_CHAIN explosoes.
+    if saved and build.bomb_turns() > 0 and chain_depth < BOMB_MAX_CHAIN \
+            and pending_credits.is_empty() \
+            and director.phase == WaveRules.Phase.RUNNING:
+        var neighbors: Array = []
+        for nid in actors.keys():
+            if not _free_turn_eligible(int(nid)):
+                continue
+            var neighbor_root: Node3D = actors[nid]["root"]
+            var distance := Vector2(solved_pos.x, solved_pos.z).distance_to(
+                Vector2(neighbor_root.position.x, neighbor_root.position.z))
+            if distance <= build.bomb_radius():
+                neighbors.append([distance, int(nid)])
+        if not neighbors.is_empty():
+            neighbors.sort_custom(
+                func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
+            _sound("bomb")
+            _shake()
+            _spark(solved_pos + Vector3(0.0, 0.8, 0.0), "elite", "💥 CUBO BOMBA!")
+            message_label.text += " · 💥 BOMBA nos vizinhos!"
+            for entry in neighbors:
+                await _apply_free_turns(int(entry[1]), build.bomb_turns(),
+                    chain_depth + 1)
+                if not is_inside_tree() or not pending_credits.is_empty():
+                    break
 
 func _display_final_report() -> void:
     # Reaching victory/defeat is authoritative; exiting mid-run doesn't get a medal.
@@ -2157,6 +2373,7 @@ func _finish_wave() -> void:
     _clear_actors()
     _clear_rain_coins()
     _clear_weak_point()
+    freeze_timer = 0.0
     current_event = ""
     if eclipse_dim != null:
         eclipse_dim.visible = false
@@ -2270,6 +2487,8 @@ func _update_hud() -> void:
         maxi(1, director.wave_index + 1), director.waves.size()
     ]
     time_label.text = "⏱ %ds%s" % [ceili(director.time_left), " ⏸" if paused else ""]
+    if freeze_timer > 0.0:
+        time_label.text += " ❄ CONGELADO %ds" % ceili(freeze_timer)
     if time_bar != null:
         var wave_time: float = float(director.definition().get("duration", 45.0))
         time_bar.max_value = maxf(8.0, wave_time + build.time_bonus() + workshop.next_wave_time()
@@ -2284,6 +2503,8 @@ func _update_hud() -> void:
         wave_bar.max_value = maxi(1, director.total_expected())
         wave_bar.value = director.wave_resolved
     stats_label.text = "◆ NV %d · XP %d" % [build.xp_level, director.wallet.xp]
+    if build.mirror_charges > 0:
+        stats_label.text += " · 🪞 ESPELHO x%d" % build.mirror_charges
     if xp_bar != null:
         var thresholds: Array = Build.XP_THRESHOLDS
         var level_index: int = clampi(build.xp_level - 1, 0, thresholds.size())
@@ -2353,6 +2574,8 @@ func _update_hud() -> void:
         lines.append("Dourado foge (clique p/ travar) · escudo = 3 cliques")
         lines.append("Ponto fraco +%d · Mestre/Titã do Ato 2 se divide" % \
             Mechanics.WEAK_POINT_COINS)
+        if build.offers_taken > 0:
+            lines.append("Cartas: " + build.active_description())
         details_label.text = "\n".join(lines)
     if focused_id >= 0 and actors.has(focused_id):
         var item: Dictionary = actors[focused_id]

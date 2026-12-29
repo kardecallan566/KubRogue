@@ -30,6 +30,11 @@ var dialog_box: VBoxContainer
 var phase_buttons: Dictionary = {}
 
 func _ready() -> void:
+    # Pacote 2: hub volta ao tema neutro/alegre, sem intensidade.
+    var audio := get_node_or_null("/root/KubeAudio")
+    if audio != null:
+        audio.set_theme("hub")
+        audio.set_intensity(0.0)
     set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
     mouse_filter = Control.MOUSE_FILTER_STOP
     session = get_node("/root/KubeSession") as ProgressScript
