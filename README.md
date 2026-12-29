@@ -2,9 +2,13 @@
 
 **KubRogue** é um jogo single-player de ação roguelite arcade, em um campo gramado aberto em visão superior 2.5D com cubos 3D manipuláveis. A mão do jogador é controlada pelo mouse e "resolve" cubos coloridos por rotações válidas de suas camadas. Cada cubo completado concede moedas e experiência, enquanto ondas mais exigentes introduzem cubos maiores, variantes, escolhas de melhorias e decisões de risco.
 
-> **Estado do desenvolvimento:** C0–C13, fases visuais, fonte Baloo 2, ícones e o **Pacote 1** (10 ondas em 2 atos) integrados à `main` (`901f3a7`). O **Pacote 2** (música por fase e cartas novas, abaixo) está na branch local `dev/pacote2-musica-cartas`, aguardando avaliação antes de qualquer push/merge.
+> **Estado do desenvolvimento:** C0–C13, fases visuais, fonte Baloo 2, ícones, o **Pacote 1** (10 ondas em 2 atos) e o **Pacote 2** (música por fase e cartas novas) integrados à `main` (`37ff75a`). A nova tela inicial **Hub Jardim ensolarado** (abaixo) está na branch local `dev/hub-jardim`, aguardando avaliação antes de qualquer push/merge.
 
-## Pacote 2 — Música por fase e cartas novas (branch local `dev/pacote2-musica-cartas`, em avaliação)
+## Hub — Jardim ensolarado (branch local `dev/hub-jardim`, em avaliação)
+
+A tela inicial deixou de ser um cartão no meio de fundo verde chapado: jardim pintado em tela cheia, logo KUBROGUE grande com contorno e balanço, cubos flutuantes animados, pólen subindo, botões suculentos com ícones vetoriais (JOGAR pulsando), pílulas com moedas/recordes reais e card do Desafio do Dia clicável. Fluxos e saves intactos. Detalhes: [Hub Jardim](docs/checkpoints/hub-jardim.md).
+
+## Pacote 2 — Música por fase e cartas novas (integrado à `main`)
 
 Cada fase ganhou tema musical próprio sintetizado (Jardim alegre 132 BPM/16 compassos, Oficina percussiva de bancada 112 BPM, Crepúsculo calmo de sinos 84 BPM), com crossfade ao entrar na partida, camada de intensidade no Fever, nos últimos 10 s e nos chefes, e SFX novos para as mecânicas do Pacote 1. O pool de cartas cresceu de 8 para **14** com seis cartas que mudam o jeito de jogar — Chuva de Moedas, Mão Dupla, Congelar o Tempo, Cubo Bomba, Ímã de Cubos e Espelho Mágico — sem repetir o mesmo trio em ofertas consecutivas. Regras exatas, parâmetros e testes: [Pacote 2 — Música e cartas](docs/checkpoints/pacote2-musica-cartas.md).
 
