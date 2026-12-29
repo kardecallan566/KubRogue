@@ -2,9 +2,13 @@
 
 **KubRogue** é um jogo single-player de ação roguelite arcade, em um campo gramado aberto em visão superior 2.5D com cubos 3D manipuláveis. A mão do jogador é controlada pelo mouse e "resolve" cubos coloridos por rotações válidas de suas camadas. Cada cubo completado concede moedas e experiência, enquanto ondas mais exigentes introduzem cubos maiores, variantes, escolhas de melhorias e decisões de risco.
 
-> **Estado do desenvolvimento:** C0–C13, fases visuais, fonte Baloo 2 e ícones integrados à `main` (`bd4e419`). O **Pacote 1** (10 ondas em 2 atos, abaixo) está na branch local `dev/pacote1-10-ondas`, aguardando avaliação visual antes de qualquer push/merge.
+> **Estado do desenvolvimento:** C0–C13, fases visuais, fonte Baloo 2, ícones e o **Pacote 1** (10 ondas em 2 atos) integrados à `main` (`901f3a7`). O **Pacote 2** (música por fase e cartas novas, abaixo) está na branch local `dev/pacote2-musica-cartas`, aguardando avaliação antes de qualquer push/merge.
 
-## Pacote 1 — 10 ondas em 2 atos (branch local `dev/pacote1-10-ondas`, em avaliação)
+## Pacote 2 — Música por fase e cartas novas (branch local `dev/pacote2-musica-cartas`, em avaliação)
+
+Cada fase ganhou tema musical próprio sintetizado (Jardim alegre 132 BPM/16 compassos, Oficina percussiva de bancada 112 BPM, Crepúsculo calmo de sinos 84 BPM), com crossfade ao entrar na partida, camada de intensidade no Fever, nos últimos 10 s e nos chefes, e SFX novos para as mecânicas do Pacote 1. O pool de cartas cresceu de 8 para **14** com seis cartas que mudam o jeito de jogar — Chuva de Moedas, Mão Dupla, Congelar o Tempo, Cubo Bomba, Ímã de Cubos e Espelho Mágico — sem repetir o mesmo trio em ofertas consecutivas. Regras exatas, parâmetros e testes: [Pacote 2 — Música e cartas](docs/checkpoints/pacote2-musica-cartas.md).
+
+## Pacote 1 — 10 ondas em 2 atos (integrado à `main`)
 
 Partida mais longa sem ficar chata: **10 ondas** (teto de relógio 11min, 85 cubos, ~2.146 moedas e 185 XP base), mini-chefe Elite 3×3 obrigatório na onda 5, chefe final Titã 5×5 + Elite na onda 10, até 10 escolhas de carta e mecânicas ativas estreando ao longo da run — Dourado fugitivo que foge do cursor (onda 2), escudo do Blindado de 3 cliques (onda 3), ponto fraco e eventos de onda sorteados pela seed (onda 4: Ventania, Chuva de Moedas, Eclipse, Cubo Gigante) e Mestre/Titã que se divide em cubinhos no Ato 2. Economia reescalada (oficina, contratos, rotas em todas as transições, medalhas) sem migração destrutiva de saves. Calibragem, regras exatas e testes: [Pacote 1 — 10 ondas](docs/checkpoints/pacote1-10-ondas.md). As seções de checkpoint abaixo são o histórico de cada entrega; onde dizem "cinco ondas", vale o Pacote 1 para o jogo atual.
 

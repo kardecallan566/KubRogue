@@ -14,12 +14,14 @@ func check(ok: bool, message: String) -> void:
 
 func _run() -> void:
     var sound = get_root().get_node("KubeAudio")
-    check(sound.effects.size() == 10, "all ten procedural SFX generated")
+    # Pacote 2: ten original SFX plus ten for mechanics/cards.
+    check(sound.effects.size() == 20, "all twenty procedural SFX generated")
     check(sound.voices.size() == 6, "voice pool bounded")
     check(sound.music_player.stream != null, "looping music synthesized")
     check(sound.music_player.stream.loop_mode == AudioStreamWAV.LOOP_FORWARD, "music actually loops")
-    check(sound.music_loop_seconds() > 14.0 and sound.music_loop_seconds() < 16.0,
-        "upbeat eight-bar melody plays longer than old four-second drone")
+    # Pacote 2: the hub/garden theme grew from 8 to 16 bars at 132 BPM.
+    check(sound.music_loop_seconds() > 28.0 and sound.music_loop_seconds() < 30.0,
+        "upbeat sixteen-bar garden theme plays longer than old four-second drone")
     check(sound.music_player.stream.data.size() > 500000,
         "loop contains real full-length generated PCM, not a placeholder")
     for kind in ["tap","turn","solved","coins","spawn","level","wave","elite","error","victory"]:
