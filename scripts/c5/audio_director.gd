@@ -1,32 +1,383 @@
 extends Node
-## C5: entirely original synthesized audio. No downloaded music or sample licenses.
-## Kept in one autoload so switching scenes never interrupts the background loop.
+## C5 + Pacote 2: entirely original synthesized audio. No downloaded music
+## or sample licenses. Kept in one autoload so switching scenes never
+## interrupts the background loop.
+##
+## Pacote 2 adds one synthesized theme per phase (hub/jardim, oficina,
+## crepusculo), crossfade between two music players, a percussive intensity
+## layer synced to the theme BPM (boss/fever/final seconds), loudness
+## normalization across themes and SFX for the Pacote 1 mechanics and cards.
+##
+## Boot cost: only the hub theme is synthesized in _ready(). The other
+## themes are prewarmed on a worker thread shortly after boot (and lazily
+## synthesized on first use if requested before that), so a theme switch
+## during a run never pays the synthesis cost. Rendering is event based:
+## each note/drum hit is a cached waveform mixed into a float buffer, which
+## is much cheaper than
+## evaluating every voice for every sample of the loop.
 const RATE := 22050
 const POLYPHONY := 6
-const NOTE_FREQUENCIES := [220.0, 261.63, 329.63, 392.00, 440.0, 523.25, 587.33, 659.26]
+const CROSSFADE_SECONDS := 0.8
+## Every theme is normalized to this RMS (perceived loudness) unless the
+## peak ceiling would be exceeded, so switching phases never jumps volume.
+const TARGET_RMS := 0.085
+const INTENSITY_RMS := 0.075
+const PEAK_CEILING := 0.91
+const THEME_IDS := ["hub", "jardim", "oficina", "crepusculo"]
+const THEME_DEFS := {
+    # The hub reuses the garden theme (neutral/cheerful); switching between
+    # "hub" and "jardim" only relabels the current theme, no restart.
+    "hub": {"bpm": 132.0, "bars": 16, "canonical": "jardim"},
+    "jardim": {"bpm": 132.0, "bars": 16, "canonical": "jardim"},
+    "oficina": {"bpm": 112.0, "bars": 8, "canonical": "oficina"},
+    "crepusculo": {"bpm": 84.0, "bars": 8, "canonical": "crepusculo"},
+}
+const SFX_KINDS := [
+    "tap", "turn", "solved", "coins", "spawn", "level", "wave", "elite",
+    "error", "victory",
+    # Pacote 1 mechanics + cards.
+    "fugitive_lock", "shield_crack", "shield_break", "weak_point", "split",
+    "event", "freeze", "bomb", "mirror", "magnet",
+]
+
 var music_player: AudioStreamPlayer
+var intensity_player: AudioStreamPlayer
 var voices: Array[AudioStreamPlayer] = []
 var effects: Dictionary = {}
 var voice_index := 0
 var muted_for_test := false
+## Milliseconds spent synthesizing audio inside _ready() (hub theme + SFX).
+var boot_synth_ms := 0
+
+var _players: Array[AudioStreamPlayer] = []
+var _player_gain: Dictionary = {}
+var _current_theme := "hub"
+var _theme_cache: Dictionary = {}
+var _theme_stats: Dictionary = {}
+var _intensity_cache: Dictionary = {}
+var _intensity_target := 0.0
+var _intensity_current := 0.0
+var _fade_from: AudioStreamPlayer
+var _fade_to: AudioStreamPlayer
+var _fade_t := -1.0
+var _music_volume := 0.8
+var _effects_volume := 0.85
+var _prewarm_queue: Array[String] = []
+var _prewarm_task := -1
+var _prewarm_result: Dictionary = {}
 
 func _ready() -> void:
-    music_player = AudioStreamPlayer.new()
-    music_player.name = "GardenMusic"
-    add_child(music_player)
+    var boot_start := Time.get_ticks_msec()
+    for i in range(2):
+        var player := AudioStreamPlayer.new()
+        player.name = "Music_%d" % i
+        add_child(player)
+        _players.append(player)
+        _player_gain[player] = 1.0 if i == 0 else 0.0
+    music_player = _players[0]
+    intensity_player = AudioStreamPlayer.new()
+    intensity_player.name = "IntensityLayer"
+    add_child(intensity_player)
     for i in range(POLYPHONY):
         var voice := AudioStreamPlayer.new()
         voice.name = "SFX_%d" % i
         add_child(voice)
         voices.append(voice)
-    for kind in ["tap", "turn", "solved", "coins", "spawn", "level", "wave", "elite", "error", "victory"]:
+    for kind in SFX_KINDS:
         effects[kind] = _synthesize_effect(kind)
-    music_player.stream = _synthesize_music()
+    music_player.stream = synthesize_theme(_current_theme)
     var progress := get_node_or_null("/root/KubeSession")
     if progress != null:
         progress.progress_changed.connect(refresh_volumes)
     refresh_volumes()
     music_player.play()
+    boot_synth_ms = Time.get_ticks_msec() - boot_start
+    set_process(false)
+    call_deferred("_prewarm_themes")
+
+func _exit_tree() -> void:
+    # Nunca deixar o worker de prewarm chamando metodos num objeto liberado:
+    # espera a tarefa atual (no maximo o tempo de sintese de um tema).
+    if _prewarm_task >= 0:
+        WorkerThreadPool.wait_for_task_completion(_prewarm_task)
+        _prewarm_task = -1
+
+func _prewarm_themes() -> void:
+    # Synthesize the remaining themes on a worker thread while the player is
+    # still in the hub, one at a time, so neither boot nor a theme switch
+    # during a run ever pays the synthesis cost on the main thread. If a
+    # theme is requested before its prewarm finishes, synthesize_theme()
+    # falls back to computing it synchronously and the worker result is
+    # discarded on arrival.
+    await get_tree().create_timer(1.0).timeout
+    if not is_inside_tree():
+        return
+    for id in ["jardim", "oficina", "crepusculo"]:
+        _prewarm_queue.append(id)
+    _start_next_prewarm()
+
+func _start_next_prewarm() -> void:
+    while not _prewarm_queue.is_empty():
+        var id: String = _prewarm_queue.pop_front()
+        var canonical := String(THEME_DEFS[id]["canonical"])
+        var need_theme := not _theme_cache.has(canonical)
+        var need_intensity := not _intensity_cache.has(canonical)
+        if not need_theme and not need_intensity:
+            continue
+        _prewarm_result = {}
+        _prewarm_task = WorkerThreadPool.add_task(
+            _prewarm_worker.bind(canonical, need_theme, need_intensity))
+        set_process(true)
+        return
+
+func _prewarm_worker(canonical: String, need_theme: bool, need_intensity: bool) -> void:
+    # Runs on a worker thread: only pure synthesis, no scene tree access.
+    # The result dictionary is read on the main thread after the task is
+    # reported completed.
+    var result := {}
+    if need_theme:
+        result["theme"] = _render_theme_result(canonical)
+    if need_intensity:
+        result["intensity"] = _render_intensity_result(canonical)
+    result["canonical"] = canonical
+    _prewarm_result = result
+
+func _poll_prewarm() -> bool:
+    if _prewarm_task < 0:
+        return false
+    if not WorkerThreadPool.is_task_completed(_prewarm_task):
+        return true
+    WorkerThreadPool.wait_for_task_completion(_prewarm_task)
+    _prewarm_task = -1
+    var canonical := String(_prewarm_result.get("canonical", ""))
+    if _prewarm_result.has("theme") and not _theme_cache.has(canonical):
+        _install_theme_result(canonical, _prewarm_result["theme"])
+    if _prewarm_result.has("intensity") and not _intensity_cache.has(canonical):
+        _intensity_cache[canonical] = _prewarm_result["intensity"]
+    _prewarm_result = {}
+    _start_next_prewarm()
+    return _prewarm_task >= 0
+
+# ---------------------------------------------------------------- public API
+
+func current_theme() -> String:
+    return _current_theme
+
+func theme_info(id: String) -> Dictionary:
+    if not THEME_DEFS.has(id):
+        return {}
+    var def: Dictionary = THEME_DEFS[id]
+    var canonical := String(def["canonical"])
+    var info := {
+        "id": id,
+        "canonical": canonical,
+        "bpm": float(def["bpm"]),
+        "bars": int(def["bars"]),
+        "loop_seconds": 60.0 / float(def["bpm"]) * 4.0 * float(def["bars"]),
+        "cached": _theme_cache.has(canonical),
+        "rms": -1.0,
+        "peak": -1.0,
+        "synth_ms": -1,
+    }
+    if _theme_stats.has(canonical):
+        var stats: Dictionary = _theme_stats[canonical]
+        info["rms"] = float(stats["rms"])
+        info["peak"] = float(stats["peak"])
+        info["synth_ms"] = int(stats["synth_ms"])
+    return info
+
+func music_loop_seconds() -> float:
+    return float(theme_info(_current_theme)["loop_seconds"])
+
+## Both music players (active first is not guaranteed; music_player is the
+## active one). Exposed for tests/diagnostics of the crossfade.
+func music_players() -> Array[AudioStreamPlayer]:
+    return _players
+
+## Synthesize (or fetch from cache) a theme loop. Works on an instance that
+## is not inside the tree, so samples can be rendered offline.
+func synthesize_theme(id: String) -> AudioStreamWAV:
+    if not THEME_DEFS.has(id):
+        push_warning("KubeAudio: unknown theme '%s'" % id)
+        return null
+    var canonical := String(THEME_DEFS[id]["canonical"])
+    if _theme_cache.has(canonical):
+        return _theme_cache[canonical]
+    _install_theme_result(canonical, _render_theme_result(canonical))
+    return _theme_cache[canonical]
+
+## Pure synthesis (no tree/cache access), safe to run on a worker thread.
+func _render_theme_result(canonical: String) -> Dictionary:
+    var start := Time.get_ticks_msec()
+    var encoded := _encode_normalized(_render_theme(canonical), TARGET_RMS)
+    return {
+        "wav": _wav(encoded["pcm"], true),
+        "rms": encoded["rms"],
+        "peak": encoded["peak"],
+        "synth_ms": Time.get_ticks_msec() - start,
+    }
+
+func _install_theme_result(canonical: String, result: Dictionary) -> void:
+    _theme_cache[canonical] = result["wav"]
+    _theme_stats[canonical] = {
+        "rms": result["rms"],
+        "peak": result["peak"],
+        "synth_ms": result["synth_ms"],
+    }
+
+## Percussive extra layer for a theme, two bars at the theme BPM.
+func synthesize_intensity(id: String) -> AudioStreamWAV:
+    if not THEME_DEFS.has(id):
+        push_warning("KubeAudio: unknown theme '%s'" % id)
+        return null
+    var canonical := String(THEME_DEFS[id]["canonical"])
+    if _intensity_cache.has(canonical):
+        return _intensity_cache[canonical]
+    var wav := _render_intensity_result(canonical)
+    _intensity_cache[canonical] = wav
+    return wav
+
+func _render_intensity_result(canonical: String) -> AudioStreamWAV:
+    var encoded := _encode_normalized(_render_intensity(canonical), INTENSITY_RMS)
+    return _wav(encoded["pcm"], true)
+
+## Switch theme with a short equal-power crossfade. Unknown ids are ignored;
+## switching to the current theme (or its alias) never restarts the loop.
+func set_theme(id: String) -> void:
+    if not THEME_DEFS.has(id):
+        push_warning("KubeAudio: unknown theme '%s'" % id)
+        return
+    if id == _current_theme and music_player != null and music_player.stream != null:
+        return
+    var stream := synthesize_theme(id)
+    _current_theme = id
+    if _players.is_empty():
+        return
+    if stream == music_player.stream:
+        return  # hub <-> jardim alias: same audio, keep playing.
+    _finish_fade()
+    var from := music_player
+    var to := _players[1] if from == _players[0] else _players[0]
+    to.stream = stream
+    _player_gain[from] = 1.0
+    _player_gain[to] = 0.0
+    to.play(0.0)
+    music_player = to
+    _fade_from = from
+    _fade_to = to
+    _fade_t = 0.0
+    if _intensity_target > 0.0 or intensity_player.playing:
+        # Restart the intensity layer aligned with the new theme's bar 1.
+        intensity_player.stream = synthesize_intensity(id)
+        intensity_player.play(0.0)
+    refresh_volumes()
+    set_process(true)
+
+## Extra percussive layer level, 0..1, faded in/out. Intended for boss,
+## fever and the final seconds of a wave.
+func set_intensity(level: float) -> void:
+    _intensity_target = clampf(level, 0.0, 1.0)
+    if _intensity_target > 0.0:
+        _ensure_intensity_playing()
+    _apply_volumes()
+    set_process(true)
+
+func intensity_level() -> float:
+    return _intensity_target
+
+## Ramped gain actually applied right now (lags intensity_level() by the
+## fade). Exposed for tests/diagnostics.
+func intensity_gain() -> float:
+    return _intensity_current
+
+func _ensure_intensity_playing() -> void:
+    if intensity_player == null:
+        return
+    var stream := synthesize_intensity(_current_theme)
+    if intensity_player.stream == stream and intensity_player.playing:
+        return
+    intensity_player.stream = stream
+    var offset := 0.0
+    if music_player != null and music_player.playing:
+        var loop_seconds := float(theme_info(_current_theme)["loop_seconds"])
+        var layer_seconds := loop_seconds * 2.0 / float(theme_info(_current_theme)["bars"])
+        offset = fmod(music_player.get_playback_position(), layer_seconds)
+    intensity_player.play(offset)
+
+func _finish_fade() -> void:
+    if _fade_t < 0.0:
+        return
+    if _fade_from != null:
+        _fade_from.stop()
+        _player_gain[_fade_from] = 0.0
+    if _fade_to != null:
+        _player_gain[_fade_to] = 1.0
+    _fade_from = null
+    _fade_to = null
+    _fade_t = -1.0
+
+func _process(delta: float) -> void:
+    var busy := _poll_prewarm()
+    if _fade_t >= 0.0:
+        _fade_t = minf(_fade_t + delta / CROSSFADE_SECONDS, 1.0)
+        _player_gain[_fade_from] = cos(_fade_t * PI * 0.5)
+        _player_gain[_fade_to] = sin(_fade_t * PI * 0.5)
+        if _fade_t >= 1.0:
+            _finish_fade()
+        else:
+            busy = true
+        _apply_volumes()
+    if absf(_intensity_current - _intensity_target) > 0.001:
+        _intensity_current = move_toward(_intensity_current, _intensity_target, delta / 0.6)
+        if _intensity_current <= 0.001 and _intensity_target <= 0.0:
+            _intensity_current = 0.0
+            if intensity_player != null:
+                intensity_player.stop()
+        else:
+            busy = true
+        _apply_volumes()
+    if not busy:
+        set_process(false)
+
+# ------------------------------------------------------------------- volumes
+
+func refresh_volumes() -> void:
+    var progress := get_node_or_null("/root/KubeSession")
+    if progress != null and not progress.data.is_empty():
+        var settings: Dictionary = progress.data["settings"]
+        _music_volume = clampf(float(settings.get("music_volume", 0.8)), 0.0, 1.0)
+        _effects_volume = clampf(float(settings.get("effects_volume", 0.85)), 0.0, 1.0)
+    _apply_volumes()
+
+func _apply_volumes() -> void:
+    var muted := _music_volume <= 0.001
+    var base := _music_volume * 0.45
+    for player in _players:
+        var gain := float(_player_gain.get(player, 0.0))
+        player.volume_db = linear_to_db(maxf(base * gain, 0.0001))
+        player.stream_paused = muted
+    if intensity_player != null:
+        intensity_player.volume_db = linear_to_db(maxf(base * 0.9 * _intensity_current, 0.0001))
+        intensity_player.stream_paused = muted
+    for voice in voices:
+        voice.volume_db = linear_to_db(maxf(_effects_volume * 0.65, 0.0001))
+        # A not-yet-playing AudioStreamPlayer does not preserve stream_paused.
+        # Actual SFX mute is gain -80 dB plus play_sfx() skipping new events.
+
+func play_sfx(kind: String) -> void:
+    if not effects.has(kind) or voices.is_empty() or muted_for_test:
+        return
+    var progress := get_node_or_null("/root/KubeSession")
+    if progress != null and not progress.data.is_empty():
+        if float(progress.data["settings"].get("effects_volume", 0.85)) <= 0.001:
+            return
+    var voice := voices[voice_index]
+    voice_index = (voice_index + 1) % voices.size()
+    voice.stop()
+    voice.stream = effects[kind]
+    voice.play()
+
+# ------------------------------------------------------------ WAV primitives
 
 func _wav(samples: PackedByteArray, looping: bool = false) -> AudioStreamWAV:
     var wave := AudioStreamWAV.new()
@@ -40,7 +391,433 @@ func _wav(samples: PackedByteArray, looping: bool = false) -> AudioStreamWAV:
         wave.loop_end = samples.size() / 2
     return wave
 
+func _midi(note: int) -> float:
+    return 440.0 * pow(2.0, (float(note) - 69.0) / 12.0)
+
+func _at(seconds: float) -> int:
+    return int(round(seconds * float(RATE)))
+
+## Normalize a float mix buffer to a common RMS (peak capped) and encode it
+## as 16-bit PCM, measuring the true RMS/peak of what was encoded.
+func _encode_normalized(buffer: PackedFloat32Array, target_rms: float) -> Dictionary:
+    var count := buffer.size()
+    var sum_squares := 0.0
+    var peak_estimate := 0.0
+    var i := 0
+    while i < count:
+        var value := buffer[i]
+        sum_squares += value * value
+        peak_estimate = maxf(peak_estimate, absf(value))
+        i += 2
+    var rms_estimate := sqrt(sum_squares / float(count / 2))
+    var gain := 1.0
+    if rms_estimate > 0.00001:
+        gain = minf(target_rms / rms_estimate, PEAK_CEILING / maxf(peak_estimate * 1.02, 0.00001))
+    var pcm := PackedByteArray()
+    pcm.resize(count * 2)
+    var encoded_squares := 0.0
+    var peak := 0.0
+    for n in count:
+        var sample := clampf(buffer[n] * gain, -PEAK_CEILING, PEAK_CEILING)
+        encoded_squares += sample * sample
+        peak = maxf(peak, absf(sample))
+        pcm.encode_s16(n * 2, int(sample * 32767.0))
+    return {
+        "pcm": pcm,
+        "rms": sqrt(encoded_squares / float(count)),
+        "peak": peak,
+    }
+
+## Add a waveform into the loop buffer at a sample offset, wrapping tails
+## around the loop boundary so ringing notes stay seamless.
+func _mix(buffer: PackedFloat32Array, wave: PackedFloat32Array, start: int, gain: float) -> void:
+    if gain == 0.0 or wave.is_empty():
+        return
+    var size := buffer.size()
+    var offset := ((start % size) + size) % size
+    var first := mini(wave.size(), size - offset)
+    for i in first:
+        buffer[offset + i] += wave[i] * gain
+    var rest := mini(wave.size() - first, size)
+    for i in rest:
+        buffer[i] += wave[first + i] * gain
+
+func _cached_wave(cache: Dictionary, kind: String, midi_note: int, seconds: float) -> PackedFloat32Array:
+    var samples := maxi(int(round(seconds * float(RATE))), 1)
+    var key := "%s|%d|%d" % [kind, midi_note, samples]
+    if cache.has(key):
+        return cache[key]
+    var wave := _make_wave(kind, _midi(midi_note) if midi_note > 0 else 0.0, samples, key.hash())
+    cache[key] = wave
+    return wave
+
+func _cached_chord(cache: Dictionary, kind: String, notes: Array, seconds: float) -> PackedFloat32Array:
+    var samples := maxi(int(round(seconds * float(RATE))), 1)
+    var note_key := ""
+    for note in notes:
+        note_key += "%d," % int(note)
+    var key := "%s|%s|%d" % [kind, note_key, samples]
+    if cache.has(key):
+        return cache[key]
+    var wave := PackedFloat32Array()
+    wave.resize(samples)
+    if kind == "pad":
+        # Long swell chords are generated in a single pass over all tones;
+        # one wave per tone plus a summing pass cost over a second here.
+        var angular: Array[float] = []
+        for note in notes:
+            angular.append(TAU * _midi(int(note)) / float(RATE))
+        var inv_samples := 1.0 / float(samples)
+        for i in samples:
+            var p := float(i) * inv_samples
+            var edge := clampf(minf(p / 0.18, (1.0 - p) / 0.18), 0.0, 1.0)
+            var swell := edge * edge * (3.0 - 2.0 * edge)
+            var total := 0.0
+            for w in angular:
+                var phase := w * float(i)
+                total += sin(phase) + 0.5 * sin(phase * 1.003) + 0.22 * sin(phase * 2.0)
+            wave[i] = total * swell
+    else:
+        for note in notes:
+            var tone := _make_wave(kind, _midi(int(note)), samples, key.hash() + int(note))
+            for i in samples:
+                wave[i] += tone[i]
+    cache[key] = wave
+    return wave
+
+## One cached instrument hit. Deterministic noise (seeded LCG) avoids RNG
+## state; every timbre is original synthesis, no samples. Each kind has its
+## own tight loop: a per-sample match/noise computation made the long pad
+## and bell waves of the night theme cost seconds.
+func _make_wave(kind: String, freq: float, samples: int, seed_value: int) -> PackedFloat32Array:
+    var wave := PackedFloat32Array()
+    wave.resize(samples)
+    var w := TAU * freq / float(RATE)
+    var inv_samples := 1.0 / float(samples)
+    match kind:
+        "pluck":  # bright garden lead
+            for i in samples:
+                var p := float(i) * inv_samples
+                var phase := w * float(i)
+                wave[i] = (sin(phase) + 0.24 * sin(phase * 2.0)
+                    + 0.11 * sin(phase * 3.0)) * minf(1.0, float(i) / 88.0) * pow(1.0 - p, 2.0)
+        "bass":
+            for i in samples:
+                var p := float(i) * inv_samples
+                var phase := w * float(i)
+                wave[i] = (sin(phase) + 0.24 * sin(phase * 2.0)) \
+                    * minf(1.0, float(i) / 88.0) * pow(1.0 - p, 1.7)
+        "stab":  # short chord tone
+            for i in samples:
+                var p := float(i) * inv_samples
+                var phase := w * float(i)
+                wave[i] = (sin(phase) + 0.3 * sin(phase * 2.0)) \
+                    * minf(1.0, float(i) / 88.0) * exp(-5.0 * p)
+        "square":  # workshop lead, odd harmonics
+            for i in samples:
+                var p := float(i) * inv_samples
+                var phase := w * float(i)
+                wave[i] = (sin(phase) + 0.33 * sin(phase * 3.0)
+                    + 0.18 * sin(phase * 5.0)) * minf(1.0, float(i) / 88.0) * exp(-3.0 * p)
+        "bell":  # inharmonic partials, long ring
+            for i in samples:
+                var p := float(i) * inv_samples
+                var phase := w * float(i)
+                wave[i] = (sin(phase) + 0.45 * sin(phase * 2.76)
+                    + 0.18 * sin(phase * 5.4)
+                    + 0.06 * sin(phase * 8.9)) * minf(1.0, float(i) / 66.0) * exp(-3.4 * p)
+        "pad":  # slow swell chord tone with a detuned twin
+            for i in samples:
+                var p := float(i) * inv_samples
+                var edge := clampf(minf(p / 0.18, (1.0 - p) / 0.18), 0.0, 1.0)
+                var phase := w * float(i)
+                wave[i] = (sin(phase) + 0.5 * sin(phase * 1.003)
+                    + 0.22 * sin(phase * 2.0)) * edge * edge * (3.0 - 2.0 * edge)
+        "kick":
+            var phase := 0.0
+            for i in samples:
+                var t := float(i) / float(RATE)
+                phase += TAU * (45.0 + 70.0 * exp(-22.0 * t)) / float(RATE)
+                wave[i] = sin(phase) * exp(-16.0 * t)
+        "pulse":  # soft low thump for the night theme
+            var pulse_w := TAU * 58.0 / float(RATE)
+            for i in samples:
+                var t := float(i) / float(RATE)
+                wave[i] = sin(pulse_w * float(i)) * minf(1.0, float(i) / 88.0) * exp(-7.0 * t)
+        "hammer", "clank":  # metallic tool hits: inharmonic partials + click
+            var base := freq if freq > 0.0 else 1560.0
+            var base_w := TAU * base / float(RATE)
+            var decay := 26.0 if kind == "hammer" else 42.0
+            var state := seed_value & 0x7fffffff
+            if state == 0:
+                state = 123456789
+            var previous_noise := 0.0
+            for i in samples:
+                var t := float(i) / float(RATE)
+                var phase := base_w * float(i)
+                state = (state * 1103515245 + 12345) & 0x7fffffff
+                var noise := float(state & 32767) / 16384.0 - 1.0
+                var bright_noise := noise - previous_noise
+                previous_noise = noise
+                wave[i] = (0.5 * sin(phase) + 0.35 * sin(phase * 1.48)
+                    + 0.25 * sin(phase * 2.09)
+                    + 0.15 * sin(phase * 2.94)) * exp(-decay * t) \
+                    + bright_noise * 0.35 * exp(-160.0 * t)
+        _:  # noise-based drums: snare, clap, hat, shaker, tambourine
+            var state := seed_value & 0x7fffffff
+            if state == 0:
+                state = 123456789
+            var previous_noise := 0.0
+            for i in samples:
+                var t := float(i) / float(RATE)
+                var p := float(i) * inv_samples
+                state = (state * 1103515245 + 12345) & 0x7fffffff
+                var noise := float(state & 32767) / 16384.0 - 1.0
+                var bright_noise := noise - previous_noise
+                previous_noise = noise
+                match kind:
+                    "snare":
+                        wave[i] = (noise * 0.8 + 0.35 * sin(TAU * 185.0 * t)) * exp(-18.0 * t)
+                    "clap":
+                        wave[i] = noise * exp(-13.0 * t) * (0.65 + 0.35 * sin(TAU * 32.0 * t))
+                    "hat":
+                        wave[i] = bright_noise * 0.6 * exp(-55.0 * t)
+                    "shaker":
+                        wave[i] = bright_noise * 0.55 * sin(PI * p) * exp(-9.0 * t)
+                    "tambourine":
+                        wave[i] = (bright_noise * 0.5 + 0.22 * sin(TAU * 6300.0 * t)
+                            + 0.16 * sin(TAU * 8500.0 * t)) * exp(-24.0 * t)
+    return wave
+
+# -------------------------------------------------------------------- themes
+
+func _theme_buffer(canonical: String, bars_override: int = -1) -> PackedFloat32Array:
+    var def: Dictionary = THEME_DEFS[canonical]
+    var bars := int(def["bars"]) if bars_override < 0 else bars_override
+    var seconds := 60.0 / float(def["bpm"]) * 4.0 * float(bars)
+    var buffer := PackedFloat32Array()
+    buffer.resize(int(round(seconds * float(RATE))))
+    return buffer
+
+func _render_theme(canonical: String) -> PackedFloat32Array:
+    match canonical:
+        "oficina":
+            return _render_oficina()
+        "crepusculo":
+            return _render_crepusculo()
+        _:
+            return _render_jardim()
+
+func _render_intensity(canonical: String) -> PackedFloat32Array:
+    var def: Dictionary = THEME_DEFS[canonical]
+    var bpm := float(def["bpm"])
+    var buffer := _theme_buffer(canonical, 2)
+    var cache := {}
+    var beat := 60.0 / bpm
+    var eighth := beat * 0.5
+    for bar in range(2):
+        var bar_start := float(bar) * beat * 4.0
+        match canonical:
+            "oficina":
+                for step in [0, 3, 4, 6]:
+                    _mix(buffer, _cached_wave(cache, "hammer", 91, 0.18),
+                        _at(bar_start + float(step) * eighth), 0.17)
+                for step in range(8):
+                    _mix(buffer, _cached_wave(cache, "kick", 0, 0.2),
+                        _at(bar_start + float(step) * eighth), 0.16 if step % 2 == 0 else 0.07)
+                    _mix(buffer, _cached_wave(cache, "clank", 103, 0.1),
+                        _at(bar_start + float(step) * eighth + eighth * 0.5), 0.05)
+                _mix(buffer, _cached_wave(cache, "clank", 108, 0.14),
+                    _at(bar_start + 7.0 * eighth), 0.11)
+            "crepusculo":
+                for step in [0, 4]:
+                    _mix(buffer, _cached_wave(cache, "pulse", 0, 0.4),
+                        _at(bar_start + float(step) * eighth), 0.30)
+                    _mix(buffer, _cached_wave(cache, "pulse", 0, 0.4),
+                        _at(bar_start + float(step) * eighth + eighth * 0.75), 0.14)
+                for step in range(8):
+                    _mix(buffer, _cached_wave(cache, "shaker", 0, 0.12),
+                        _at(bar_start + float(step) * eighth), 0.055)
+            _:  # jardim / hub
+                for step in range(16):
+                    _mix(buffer, _cached_wave(cache, "shaker", 0, 0.09),
+                        _at(bar_start + float(step) * eighth * 0.5),
+                        0.10 if step % 2 == 1 else 0.06)
+                for step in [2, 6]:
+                    _mix(buffer, _cached_wave(cache, "tambourine", 0, 0.16),
+                        _at(bar_start + float(step) * eighth), 0.13)
+                    _mix(buffer, _cached_wave(cache, "clap", 0, 0.18),
+                        _at(bar_start + float(step) * eighth), 0.09)
+                for step in [3, 6]:
+                    _mix(buffer, _cached_wave(cache, "kick", 0, 0.2),
+                        _at(bar_start + float(step) * eighth), 0.18)
+    return buffer
+
+## Jardim Vivo / hub: cheerful 16-bar loop at 132 BPM (the original 8-bar
+## theme, evolved with a second half, shaker layer and sparkle counterline).
+const JARDIM_MELODY := [
+    72, 76, 79, 76, 74, 76, 79, -1,
+    76, 79, 84, 79, 76, 74, 72, -1,
+    72, 77, 81, 77, 76, 74, 72, -1,
+    77, 81, 84, 81, 79, 77, 76, -1,
+    69, 72, 76, 72, 69, 76, 79, -1,
+    72, 76, 81, 79, 76, 72, 69, -1,
+    71, 74, 79, 74, 71, 74, 77, -1,
+    74, 79, 83, 79, 76, 74, 72, -1,
+    77, 81, 84, 81, 79, 77, 74, -1,
+    72, 77, 81, 84, 81, 77, 76, -1,
+    76, 79, 84, 79, 81, 79, 76, -1,
+    72, 76, 79, 76, 74, 72, 71, -1,
+    74, 77, 81, 77, 74, 77, 81, -1,
+    81, 79, 77, 76, 74, 72, 69, -1,
+    71, 74, 79, 83, 79, 74, 77, -1,
+    79, 76, 74, 76, 72, -1, -1, -1,
+]
+const JARDIM_CHORDS := [
+    [60, 64, 67], [60, 64, 67], [65, 69, 72], [65, 69, 72],
+    [57, 60, 64], [57, 60, 64], [67, 71, 74], [67, 71, 74],
+    [65, 69, 72], [65, 69, 72], [60, 64, 67], [60, 64, 67],
+    [62, 65, 69], [62, 65, 69], [67, 71, 74], [60, 64, 67],
+]
+
+func _render_jardim() -> PackedFloat32Array:
+    var buffer := _theme_buffer("jardim")
+    var cache := {}
+    var beat := 60.0 / 132.0
+    var eighth := beat * 0.5
+    for step in JARDIM_MELODY.size():
+        var note := int(JARDIM_MELODY[step])
+        var start := _at(float(step) * eighth)
+        var bar := step / 8
+        if note >= 0:
+            _mix(buffer, _cached_wave(cache, "pluck", note, eighth), start, 0.20)
+            if bar >= 12 and step % 4 == 2:
+                _mix(buffer, _cached_wave(cache, "pluck", note + 12, eighth), start, 0.045)
+        if step % 2 == 1:
+            _mix(buffer, _cached_chord(cache, "stab", JARDIM_CHORDS[bar], eighth), start, 0.030)
+        _mix(buffer, _cached_wave(cache, "hat", 0, 0.06), start, 0.055 if step % 2 == 1 else 0.038)
+        if bar >= 8:
+            _mix(buffer, _cached_wave(cache, "shaker", 0, 0.09),
+                _at(float(step) * eighth + eighth * 0.5), 0.035)
+    for beat_index in range(64):
+        var start := _at(float(beat_index) * beat)
+        var root := int(JARDIM_CHORDS[beat_index / 4][0]) - 24
+        _mix(buffer, _cached_wave(cache, "bass", root, beat * 0.85), start, 0.17)
+        _mix(buffer, _cached_wave(cache, "kick", 0, 0.2), start, 0.22)
+        if beat_index % 4 == 1 or beat_index % 4 == 3:
+            _mix(buffer, _cached_wave(cache, "snare", 0, 0.15), start, 0.13)
+    return buffer
+
+## Oficina Arcade: workbench groove at 112 BPM. Driving octave bass, hammer
+## hits on 2 and 4, metallic clanks, square-wave lead stabs in D minor.
+const OFICINA_MELODY := [
+    62, -1, 65, -1, 69, -1, 65, 62,
+    62, -1, 65, 69, -1, 72, 69, 65,
+    70, -1, 69, 65, -1, 62, 65, -1,
+    69, -1, 68, -1, 64, 61, 64, -1,
+    74, -1, 72, 69, -1, 65, 69, -1,
+    70, -1, 74, 70, -1, 67, 62, -1,
+    69, 72, 74, 72, 69, 65, 62, 65,
+    64, 68, 73, 76, 73, 68, 64, -1,
+]
+const OFICINA_CHORDS := [
+    [62, 65, 69], [62, 65, 69], [58, 62, 65], [57, 61, 64],
+    [62, 65, 69], [55, 58, 62], [62, 65, 69], [57, 61, 64],
+]
+const OFICINA_BASS := [38, 38, 46, 45, 38, 43, 38, 45]
+const OFICINA_BASS_PATTERN := [0, 0, 12, 0, 0, 12, 7, 12]
+
+func _render_oficina() -> PackedFloat32Array:
+    var buffer := _theme_buffer("oficina")
+    var cache := {}
+    var beat := 60.0 / 112.0
+    var eighth := beat * 0.5
+    for step in OFICINA_MELODY.size():
+        var bar := step / 8
+        var step_in_bar := step % 8
+        var start := _at(float(step) * eighth)
+        var note := int(OFICINA_MELODY[step])
+        if note >= 0:
+            _mix(buffer, _cached_wave(cache, "square", note, eighth * 0.92), start, 0.15)
+        if step_in_bar == 2 or step_in_bar == 5:
+            _mix(buffer, _cached_chord(cache, "stab", OFICINA_CHORDS[bar], eighth * 0.6), start, 0.045)
+        var bass_note := int(OFICINA_BASS[bar]) + int(OFICINA_BASS_PATTERN[step_in_bar])
+        _mix(buffer, _cached_wave(cache, "bass", bass_note, eighth), start, 0.21)
+        if step_in_bar in [0, 3, 6]:
+            var clank_note := 98 if (step_in_bar + bar) % 2 == 0 else 95
+            _mix(buffer, _cached_wave(cache, "clank", clank_note, 0.1), start, 0.075)
+        for sixteenth in range(2):
+            _mix(buffer, _cached_wave(cache, "hat", 0, 0.05),
+                _at(float(step) * eighth + float(sixteenth) * eighth * 0.5),
+                0.040 if sixteenth == 1 else 0.026)
+    for beat_index in range(32):
+        var bar := beat_index / 4
+        var beat_in_bar := beat_index % 4
+        var start := _at(float(beat_index) * beat)
+        if beat_in_bar == 0 or beat_in_bar == 2:
+            _mix(buffer, _cached_wave(cache, "kick", 0, 0.2), start, 0.27)
+        if beat_in_bar == 1 or beat_in_bar == 3:
+            _mix(buffer, _cached_wave(cache, "hammer", 90, 0.18), start, 0.21)
+            _mix(buffer, _cached_wave(cache, "snare", 0, 0.13), start, 0.07)
+        if bar == 3 or bar == 7:
+            _mix(buffer, _cached_wave(cache, "hammer", 93, 0.16),
+                _at(float(beat_index) * beat + beat * 1.5), 0.13)
+    for bar in range(8):
+        _mix(buffer, _cached_wave(cache, "kick", 0, 0.2),
+            _at((float(bar) * 4.0 + 3.5) * beat), 0.20)
+    return buffer
+
+## Crepusculo Magico: calm night loop at 84 BPM. Swelling minor pads, sparse
+## bells with long rings, soft root/fifth bass, faint pulse and shaker.
+const CREPUSCULO_MELODY := [
+    76, -1, -1, -1, 72, -1, -1, -1,
+    77, -1, -1, 76, -1, -1, -1, -1,
+    79, -1, -1, -1, 76, -1, 74, -1,
+    74, -1, -1, -1, 71, -1, -1, -1,
+    72, -1, -1, 76, -1, -1, 81, -1,
+    81, -1, -1, 77, -1, -1, 74, -1,
+    80, -1, -1, 76, -1, -1, 71, -1,
+    72, -1, -1, -1, -1, -1, -1, -1,
+]
+const CREPUSCULO_CHORDS := [
+    [57, 60, 64], [57, 60, 65], [60, 64, 67], [59, 62, 67],
+    [57, 60, 64], [57, 62, 65], [56, 59, 64], [57, 60, 64],
+]
+const CREPUSCULO_BASS := [45, 41, 48, 43, 45, 50, 40, 45]
+
+func _render_crepusculo() -> PackedFloat32Array:
+    var buffer := _theme_buffer("crepusculo")
+    var cache := {}
+    var beat := 60.0 / 84.0
+    var eighth := beat * 0.5
+    var bar_seconds := beat * 4.0
+    for bar in range(8):
+        var bar_start := float(bar) * bar_seconds
+        _mix(buffer, _cached_chord(cache, "pad", CREPUSCULO_CHORDS[bar], bar_seconds),
+            _at(bar_start), 0.060)
+        _mix(buffer, _cached_wave(cache, "bass", int(CREPUSCULO_BASS[bar]), beat * 1.6),
+            _at(bar_start), 0.15)
+        _mix(buffer, _cached_wave(cache, "bass", int(CREPUSCULO_BASS[bar]) + 7, beat),
+            _at(bar_start + beat * 2.0), 0.085)
+        _mix(buffer, _cached_wave(cache, "pulse", 0, 0.4), _at(bar_start), 0.07)
+        if bar >= 4:
+            for step in range(8):
+                _mix(buffer, _cached_wave(cache, "shaker", 0, 0.12),
+                    _at(bar_start + float(step) * eighth), 0.018)
+    for step in CREPUSCULO_MELODY.size():
+        var note := int(CREPUSCULO_MELODY[step])
+        if note >= 0:
+            _mix(buffer, _cached_wave(cache, "bell", note, beat * 2.2),
+                _at(float(step) * eighth), 0.24)
+    return buffer
+
+# ----------------------------------------------------------------------- SFX
+
 func _synthesize_effect(kind: String) -> AudioStreamWAV:
+    match kind:
+        "fugitive_lock", "shield_crack", "shield_break", "weak_point", "split", \
+        "event", "freeze", "bomb", "mirror", "magnet":
+            return _synthesize_new_effect(kind)
     var duration := 0.34 if kind == "victory" else (0.45 if kind == "level" else 0.19)
     var count := int(RATE * duration)
     var pcm := PackedByteArray()
@@ -69,126 +846,110 @@ func _synthesize_effect(kind: String) -> AudioStreamWAV:
         pcm.encode_s16(i * 2, int(clampf(sound, -0.99, 0.99) * 32767.0))
     return _wav(pcm)
 
-## Upbeat, original eight-bar loop (C major / F / Am / G), 132 BPM.
-## Procedural drums, bounce bass, bright plucks and a syncopated melody.
-## Generated once at boot; no external assets, streaming or runtime synthesis.
-const MUSIC_BPM := 132.0
-const MUSIC_BARS := 8
-const MUSIC_MELODY := [
-    72,76,79,76,74,76,79,-1,
-    76,79,84,79,76,74,72,-1,
-    72,77,81,77,76,74,72,-1,
-    77,81,84,81,79,77,76,-1,
-    69,72,76,72,69,76,79,-1,
-    72,76,81,79,76,72,69,-1,
-    71,74,79,74,71,74,77,-1,
-    74,79,83,79,76,74,72,-1
-]
-const MUSIC_CHORDS := [
-    [60,64,67], [60,64,67], [65,69,72], [65,69,72],
-    [57,60,64], [57,60,64], [67,71,74], [67,71,74]
-]
-
-func music_loop_seconds() -> float:
-    return 60.0 / MUSIC_BPM * 4.0 * float(MUSIC_BARS)
-
-func _midi(note: int) -> float:
-    return 440.0 * pow(2.0, (float(note) - 69.0) / 12.0)
-
-func _synthesize_music() -> AudioStreamWAV:
-    var total_seconds := music_loop_seconds()
-    var frame_count := int(round(float(RATE) * total_seconds))
-    var pcm := PackedByteArray()
-    pcm.resize(frame_count * 2)
-    var beat_length := 60.0 / MUSIC_BPM
-    var eighth_length := beat_length * 0.5
-    var melody_hz: Array[float] = []
-    for note in MUSIC_MELODY:
-        melody_hz.append(_midi(int(note)) if int(note) >= 0 else 0.0)
-    var chord_hz: Array[Array] = []
-    for bar in MUSIC_CHORDS:
-        var freqs: Array = []
-        for note in bar:
-            freqs.append(_midi(int(note)))
-        chord_hz.append(freqs)
-    for i in range(frame_count):
+## Pacote 1 mechanics + card SFX, each with a distinct synthesized character.
+## Peak-normalized to a common ceiling so none of them jumps out.
+func _synthesize_new_effect(kind: String) -> AudioStreamWAV:
+    var duration := 0.3
+    match kind:
+        "fugitive_lock": duration = 0.24
+        "shield_crack": duration = 0.14
+        "shield_break": duration = 0.42
+        "weak_point": duration = 0.38
+        "split": duration = 0.32
+        "event": duration = 0.48
+        "freeze": duration = 0.55
+        "bomb": duration = 0.65
+        "mirror": duration = 0.48
+        "magnet": duration = 0.42
+    var count := int(RATE * duration)
+    var buffer := PackedFloat32Array()
+    buffer.resize(count)
+    var state := kind.hash() & 0x7fffffff
+    var previous_noise := 0.0
+    var phase := 0.0
+    var phase_b := 0.0
+    for i in count:
         var t := float(i) / float(RATE)
-        var step := mini(int(t / eighth_length), MUSIC_MELODY.size() - 1)
-        var bar_id := mini(step / 8, MUSIC_BARS - 1)
-        var beat := step / 2
-        var eighth_phase := fmod(t, eighth_length) / eighth_length
-        var beat_age := fmod(t, beat_length)
-        var beat_phase := beat_age / beat_length
-        var env := pow(1.0 - eighth_phase, 2.0)
-
-        # Joyful video-game melody: two bright harmonics, tight pluck envelope.
-        var lead := 0.0
-        var freq: float = melody_hz[step]
-        if freq > 0.0:
-            var attack := minf(1.0, eighth_phase * 24.0)
-            lead = (sin(TAU * freq * t) * 0.74 +
-                sin(TAU * freq * 2.0 * t) * 0.18 +
-                sin(TAU * freq * 3.0 * t) * 0.08) * attack * env * 0.21
-
-        # Playful octave bass with a short decay and a tiny higher harmonic.
-        var roots: Array = MUSIC_CHORDS[bar_id]
-        var bass_hz := _midi(int(roots[0]) - 24)
-        var bass_env := pow(1.0 - beat_phase, 2.0)
-        var bass := (sin(TAU * bass_hz * t) + 0.24 * sin(TAU * bass_hz * 2.0 * t))
-        bass *= bass_env * 0.13
-
-        # Chord stabs on the upbeats keep the accompaniment moving.
-        var chord := 0.0
-        if step % 2 == 1:
-            var triad: Array = chord_hz[bar_id]
-            for chord_tone in triad:
-                var hz: float = float(chord_tone)
-                chord += sin(TAU * hz * t) * 0.012 * env
-
-        # Four-on-the-floor kick, 2/4 snare and eighth-note hi-hats.
-        # Deterministic integer noise avoids RNG state or sample downloads.
-        var noise := float(((i * 1103515245 + 12345) & 32767)) / 16384.0 - 1.0
-        var kick := 0.0
-        if beat_phase < 0.46:
-            var pitch := 95.0 - 55.0 * minf(1.0, beat_phase * 3.0)
-            kick = sin(TAU * pitch * beat_age) * exp(-13.0 * beat_age) * 0.19
-        var snare := 0.0
-        if beat % 4 == 1 or beat % 4 == 3:
-            snare = noise * exp(-22.0 * beat_age) * 0.105
-        var hat := noise * exp(-50.0 * eighth_phase * eighth_length) * 0.039
-
-        # A near-silent seam at the exact loop boundary prevents pops.
-        var seam := minf(1.0, t / 0.009)
-        seam = minf(seam, (total_seconds - t) / 0.009)
-        var sample := (lead + bass + chord + kick + snare + hat) * clampf(seam, 0.0, 1.0)
-        pcm.encode_s16(i * 2, int(clampf(sample, -0.91, 0.91) * 32767.0))
-    return _wav(pcm, true)
-
-func refresh_volumes() -> void:
-    if music_player == null:
-        return
-    var progress := get_node_or_null("/root/KubeSession")
-    if progress == null or progress.data.is_empty():
-        return
-    var settings: Dictionary = progress.data["settings"]
-    var music := clampf(float(settings.get("music_volume", 0.8)), 0.0, 1.0)
-    var sfx := clampf(float(settings.get("effects_volume", 0.85)), 0.0, 1.0)
-    music_player.volume_db = linear_to_db(maxf(music * 0.45, 0.0001))
-    music_player.stream_paused = music <= 0.001
-    for voice in voices:
-        voice.volume_db = linear_to_db(maxf(sfx * 0.65, 0.0001))
-        # A not-yet-playing AudioStreamPlayer does not preserve stream_paused.
-        # Actual mute is gain -80 dB plus play_sfx() skipping all new events.
-
-func play_sfx(kind: String) -> void:
-    if not effects.has(kind) or voices.is_empty() or muted_for_test:
-        return
-    var progress := get_node_or_null("/root/KubeSession")
-    if progress != null and not progress.data.is_empty():
-        if float(progress.data["settings"].get("effects_volume", 0.85)) <= 0.001:
-            return
-    var voice := voices[voice_index]
-    voice_index = (voice_index + 1) % voices.size()
-    voice.stop()
-    voice.stream = effects[kind]
-    voice.play()
+        var p := float(i) / float(count)
+        state = (state * 1103515245 + 12345) & 0x7fffffff
+        var noise := float(state & 32767) / 16384.0 - 1.0
+        var bright_noise := noise - previous_noise
+        previous_noise = noise
+        var attack := minf(1.0, t / 0.003)
+        var value := 0.0
+        match kind:
+            "fugitive_lock":
+                # Two ascending lock-on blips ending in a click.
+                var freq := 880.0 if p < 0.45 else 1560.0
+                phase += TAU * freq / float(RATE)
+                var gate := 1.0 if (p < 0.38 or p > 0.5) else 0.0
+                value = (sin(phase) + 0.3 * sin(phase * 3.0)) * gate * attack \
+                    * (1.0 - p * 0.55) + bright_noise * 0.4 * exp(-90.0 * maxf(t - duration * 0.5, 0.0)) \
+                    * (1.0 if p > 0.5 else 0.0)
+            "shield_crack":
+                # Short high crack: bright noise burst + sharp metallic ping.
+                value = bright_noise * 0.9 * exp(-55.0 * t) \
+                    + (0.5 * sin(TAU * 2450.0 * t) + 0.3 * sin(TAU * 3670.0 * t)) * exp(-70.0 * t)
+            "shield_break":
+                # Crack, then shards falling in pitch with a low thud.
+                var shard_freq := 1900.0 - 1300.0 * p
+                phase += TAU * shard_freq / float(RATE)
+                value = bright_noise * 0.85 * exp(-38.0 * t) \
+                    + (0.45 * sin(phase) + 0.25 * sin(phase * 1.51)) * exp(-7.0 * t) \
+                    + 0.5 * sin(TAU * 110.0 * t) * exp(-11.0 * t)
+            "weak_point":
+                # Bright crit ding with a fast click on top.
+                value = (sin(TAU * 1568.0 * t) + 0.5 * sin(TAU * 3136.0 * t)
+                    + 0.22 * sin(TAU * 4700.0 * t)) * attack * exp(-9.0 * t) \
+                    + bright_noise * 0.35 * exp(-140.0 * t)
+            "split":
+                # Pop, then two tones diverging up and down.
+                phase += TAU * (520.0 + 640.0 * p) / float(RATE)
+                phase_b += TAU * (520.0 - 300.0 * p) / float(RATE)
+                value = (0.55 * sin(phase) + 0.55 * sin(phase_b)) * attack \
+                    * pow(1.0 - p, 1.4) + noise * 0.5 * exp(-60.0 * t)
+            "event":
+                # Two-note chime (E5 -> A5), triangle-ish.
+                var freq := 659.25 if p < 0.42 else 880.0
+                var local := t if p < 0.42 else t - duration * 0.42
+                phase += TAU * freq / float(RATE)
+                value = (sin(phase) + 0.18 * sin(phase * 3.0)) * attack \
+                    * exp(-4.5 * local) * (0.75 if p < 0.42 else 1.0)
+            "freeze":
+                # Icy bell gliding down with sparkling partials.
+                var freq := 2093.0 * pow(0.5, p * 1.15)
+                phase += TAU * freq / float(RATE)
+                value = (sin(phase) + 0.45 * sin(phase * 2.76)
+                    + 0.2 * sin(phase * 5.4)) * attack * exp(-3.2 * t) \
+                    + bright_noise * 0.12 * exp(-6.0 * t)
+            "bomb":
+                # Deep boom: pitch-dropping sine plus noise rumble.
+                var freq := 42.0 + 125.0 * exp(-14.0 * t)
+                phase += TAU * freq / float(RATE)
+                value = sin(phase) * exp(-5.5 * t) \
+                    + noise * 0.55 * exp(-9.0 * t) \
+                    + bright_noise * 0.3 * exp(-45.0 * t)
+            "mirror":
+                # Glassy shimmer swelling up and back, with tremolo.
+                var freq := 1046.0 * (1.0 + 0.5 * sin(PI * p))
+                phase += TAU * freq / float(RATE)
+                value = (sin(phase) + 0.4 * sin(phase * 2.02)
+                    + 0.18 * sin(phase * 3.98)) * sin(PI * p) \
+                    * (0.8 + 0.2 * sin(TAU * 11.0 * t))
+            "magnet":
+                # Wobbling metallic hum, pulled in pulses.
+                var freq := 310.0 + 90.0 * sin(TAU * 6.0 * t)
+                phase += TAU * freq / float(RATE)
+                value = (sin(phase) + 0.35 * sin(phase * 2.0)
+                    + 0.15 * sin(phase * 4.16)) * attack \
+                    * (0.55 + 0.45 * sin(TAU * 6.0 * t - PI * 0.5)) * pow(1.0 - p, 0.7)
+        buffer[i] = value
+    var peak := 0.0
+    for value in buffer:
+        peak = maxf(peak, absf(value))
+    var gain := 0.45 / maxf(peak, 0.00001)
+    var pcm := PackedByteArray()
+    pcm.resize(count * 2)
+    for i in count:
+        pcm.encode_s16(i * 2, int(clampf(buffer[i] * gain, -0.91, 0.91) * 32767.0))
+    return _wav(pcm)
