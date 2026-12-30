@@ -9,16 +9,58 @@ signal rotation_finished(face: String, turns: int, solved: bool)
 const Puzzle = preload("res://scripts/puzzle/cube_state.gd")
 const RoundedBox = preload("res://scripts/visual/rounded_box_mesh.gd")
 
+## Pacote Dopamina: cores candy saturadas (referencia aprovada:
+## cubos glossy com bevel, brilho e contorno grosso).
 const COLORS := {
-    "U": Color("#f2f3f5"), "D": Color("#efcf35"),
-    "R": Color("#dc4851"), "L": Color("#f18a36"),
-    "F": Color("#39b97c"), "B": Color("#357cda")
+    "U": Color("#ffffff"), "D": Color("#ffd21f"),
+    "R": Color("#ff2e3e"), "L": Color("#ff7a1a"),
+    "F": Color("#12d95e"), "B": Color("#1e7bff")
 }
 const CELL := 0.327
 const STEP := 0.338
-const STICKER_SIZE := 0.283
-const STICKER_DEPTH := 0.014
-const BODY_RADIUS := 0.023
+const STICKER_SIZE := 0.290
+const STICKER_DEPTH := 0.021
+const BODY_RADIUS := 0.040
+
+## Shader glossy compartilhado: especular forte + roughness baixa
+## (brilho de plastico), fresnel/rim colorido nas bordas do bevel e
+## um veu de luz no topo do adesivo. Um material por cor, reusado
+## por todos os cubos (cache estatico): custo de 7 materiais no total.
+const GLOSS_SHADER := """
+shader_type spatial;
+render_mode diffuse_lambert_wrap, specular_schlick_ggx;
+uniform vec4 albedo : source_color = vec4(1.0);
+uniform float gloss = 0.9;
+uniform float rim_strength = 0.38;
+uniform float rough = 0.16;
+void fragment() {
+    float top_gloss = smoothstep(0.52, 0.98, UV.y) * 0.16;
+    float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
+    ALBEDO = albedo.rgb * (0.96 + top_gloss);
+    SPECULAR = gloss;
+    ROUGHNESS = rough;
+    METALLIC = 0.03;
+    EMISSION = albedo.rgb * fresnel * rim_strength
+        + vec3(1.0) * top_gloss * 0.12;
+}
+"""
+static var _gloss_cache: Dictionary = {}
+
+static func gloss_material(color: Color, gloss: float = 0.9,
+        rim: float = 0.38, rough: float = 0.16) -> ShaderMaterial:
+    var key := "%s|%.2f|%.2f|%.2f" % [color.to_html(), gloss, rim, rough]
+    if _gloss_cache.has(key):
+        return _gloss_cache[key]
+    var shader := Shader.new()
+    shader.code = GLOSS_SHADER
+    var material := ShaderMaterial.new()
+    material.shader = shader
+    material.set_shader_parameter("albedo", color)
+    material.set_shader_parameter("gloss", gloss)
+    material.set_shader_parameter("rim_strength", rim)
+    material.set_shader_parameter("rough", rough)
+    _gloss_cache[key] = material
+    return material
 
 var puzzle
 var cubies: Dictionary = {}
@@ -41,22 +83,19 @@ func _ready() -> void:
     _build_geometry()
     sync_poses()
 
-func _material(color: Color, roughness: float = 0.34) -> StandardMaterial3D:
-    var material := StandardMaterial3D.new()
-    material.albedo_color = color
-    material.roughness = roughness
-    material.metallic = 0.04
-    return material
+func _material(color: Color, roughness: float = 0.34) -> ShaderMaterial:
+    return gloss_material(color, 0.9, 0.38, roughness)
 
 func _build_geometry() -> void:
     body_mesh = RoundedBox.make_mesh(Vector3.ONE * CELL, BODY_RADIUS, 3)
     sticker_mesh = RoundedBox.make_mesh(
-        Vector3(STICKER_SIZE, STICKER_SIZE, STICKER_DEPTH), 0.005, 2
+        Vector3(STICKER_SIZE, STICKER_SIZE, STICKER_DEPTH), 0.009, 2
     )
-    var body_material := _material(Color("#192436"), 0.40)
+    # Corpo quase preto-azulado: e o contorno grosso entre adesivos.
+    var body_material := gloss_material(Color("#10182b"), 0.55, 0.30, 0.34)
     var sticker_materials: Dictionary = {}
     for face in COLORS:
-        sticker_materials[face] = _material(COLORS[face], 0.29)
+        sticker_materials[face] = _material(COLORS[face], 0.15)
     for id in puzzle.pieces:
         var home: Vector3i = puzzle.pieces[id]["position"]
         var piece := Node3D.new()
@@ -139,8 +178,10 @@ func rotate_layer(face: String, turns: int = 1, duration: float = 0.26, record: 
     assembly.add_child(pivot)
     for id in selected:
         cubies[id].reparent(pivot, true)
+    # Giro com overshoot elastico (Pacote Dopamina): a camada passa
+    # um pouco do alvo e assenta, em vez de frear educadamente.
     var tween := create_tween()
-    tween.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+    tween.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
     tween.tween_property(
         pivot, "quaternion",
         Quaternion(Vector3(axis), float(turns) * PI * 0.5),
