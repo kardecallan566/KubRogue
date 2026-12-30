@@ -314,7 +314,7 @@ func _bar_sprite(color: Color) -> Sprite3D:
             image.set_pixel(x, y, px)
     sprite.texture = ImageTexture.create_from_image(image)
     sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-    sprite.pixel_size = 0.0082
+    sprite.pixel_size = 0.0105
     sprite.no_depth_test = true
     sprite.render_priority = 14
     return sprite

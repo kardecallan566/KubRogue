@@ -28,7 +28,7 @@ const SPARK_LIFE := 0.55
 const RING_LIFE := 0.42
 const FLASH_LIFE := 0.22
 const TEXT_LIFE := 1.1
-const COIN_TIME := 0.72
+const COIN_TIME := 0.78
 
 var rng := RandomNumberGenerator.new()
 var clock := 0.0
@@ -148,7 +148,7 @@ func explode(at: Vector2, value: int, combo: int) -> Dictionary:
             "spin": rng.randf_range(-11.0, 11.0),
             "size": rng.randf_range(11.0, 26.0) * (1.0 + float(tier) * 0.14),
             "color": Rules.PIECE_COLORS[n % Rules.PIECE_COLORS.size()],
-            "age": 0.0, "life": PIECE_LIFE * rng.randf_range(0.75, 1.15),
+            "age": -float(n % 7) * 0.014, "life": PIECE_LIFE * rng.randf_range(0.75, 1.15),
             "flutter": 0.0,
         })
         spawned_pieces += 1
@@ -161,7 +161,7 @@ func explode(at: Vector2, value: int, combo: int) -> Dictionary:
         sparks.append({
             "pos": at, "vel": Vector2(cos(angle), sin(angle)) * speed,
             "size": rng.randf_range(5.0, 13.0),
-            "age": 0.0, "life": SPARK_LIFE * rng.randf_range(0.7, 1.2),
+            "age": -float(n % 5) * 0.010, "life": SPARK_LIFE * rng.randf_range(0.7, 1.2),
         })
         spawned_sparks += 1
     if rings.size() >= Rules.MAX_RINGS:
@@ -214,7 +214,7 @@ func fly_coins(from: Vector2, to: Vector2, count: int) -> int:
             rng.randf_range(-70, 70), -rng.randf_range(120.0, 230.0))
         coins.append({
             "from": start, "control": control, "to": to,
-            "age": -float(n) * 0.045, "time": COIN_TIME * rng.randf_range(0.85, 1.1),
+            "age": -float(n) * 0.055, "time": COIN_TIME * rng.randf_range(0.85, 1.1),
             "index": n, "total": count, "phase": rng.randf_range(0.0, TAU),
         })
         spawned += 1
@@ -305,6 +305,8 @@ func step(delta: float) -> void:
         if float(piece["age"]) >= float(piece["life"]):
             pieces.remove_at(i)
             continue
+        if float(piece["age"]) < 0.0:
+            continue
         var vel: Vector2 = piece["vel"]
         if float(piece["flutter"]) > 0.0:
             vel.x += sin(clock * float(piece["flutter"]) + float(i)) * 130.0 * delta
@@ -320,6 +322,8 @@ func step(delta: float) -> void:
         spark["age"] = float(spark["age"]) + delta
         if float(spark["age"]) >= float(spark["life"]):
             sparks.remove_at(i)
+            continue
+        if float(spark["age"]) < 0.0:
             continue
         spark["vel"] = (spark["vel"] as Vector2) * pow(0.08, delta) \
             + Vector2(0, 320.0 * delta)
@@ -363,11 +367,15 @@ func step(delta: float) -> void:
             text_pool.append(label)
             texts.remove_at(i)
             continue
-        var pop_t := clampf(age / 0.34, 0.0, 1.0)
-        var overshoot := 1.0 + 2.7 * pow(pop_t - 1.0, 3.0) \
-            + 1.7 * pow(pop_t - 1.0, 2.0) # easeOutBack
+        var pop_t := clampf(age / 0.30, 0.0, 1.0)
+        var overshoot := 1.0 + 3.4 * pow(pop_t - 1.0, 3.0) \
+            + 2.2 * pow(pop_t - 1.0, 2.0) # easeOutBack vivo
+        var settle := sin(clampf((age - 0.30) / 0.45, 0.0, 1.0) * PI)
         label.scale = Vector2.ONE * maxf(0.35, overshoot)
-        label.position.y = float(entry["base_y"]) - 74.0 * (age / TEXT_LIFE)
+        label.rotation = sin(age * 9.0) * 0.035 * (1.0 - pop_t) \
+            + settle * 0.012
+        var rise := pow(clampf(age / TEXT_LIFE, 0.0, 1.0), 0.72)
+        label.position.y = float(entry["base_y"]) - 78.0 * rise
         label.modulate.a = 1.0 - clampf((age - TEXT_LIFE * 0.62)
             / (TEXT_LIFE * 0.38), 0.0, 1.0)
     if boss_age >= 0.0:
@@ -377,13 +385,21 @@ func step(delta: float) -> void:
             boss_label.visible = false
             boss_sub_label.visible = false
         else:
-            var in_t := clampf(boss_age / 0.42, 0.0, 1.0)
-            var back := 1.0 + 2.7 * pow(in_t - 1.0, 3.0) \
-                + 1.7 * pow(in_t - 1.0, 2.0)
+            var in_t := clampf(boss_age / 0.46, 0.0, 1.0)
+            var back := 1.0 + 3.0 * pow(in_t - 1.0, 3.0) \
+                + 1.9 * pow(in_t - 1.0, 2.0)
             boss_label.scale = Vector2.ONE * maxf(0.3, back)
             boss_sub_label.scale = Vector2.ONE * clampf(back, 0.6, 1.0)
-            var fade := 1.0 - clampf((boss_age - boss_life * 0.72)
-                / (boss_life * 0.28), 0.0, 1.0)
+            var out_t := clampf((boss_age - boss_life * 0.74)
+                / (boss_life * 0.26), 0.0, 1.0)
+            var view := get_viewport_rect().size
+            boss_label.position.y = view.y * 0.30 \
+                + (1.0 - in_t) * 26.0 - out_t * out_t * 34.0
+            boss_sub_label.position.y = view.y * 0.30 + 118 \
+                + (1.0 - in_t) * 18.0 - out_t * out_t * 26.0
+            boss_label.rotation = (1.0 - in_t) * -0.03
+            var fade := (1.0 - out_t * out_t) \
+                * clampf(boss_age / 0.10, 0.0, 1.0)
             boss_label.modulate.a = fade
             boss_sub_label.modulate.a = fade
     # Sem festa nem fogo na tela, nao redesenha: custo zero ocioso.
@@ -428,6 +444,8 @@ func _draw() -> void:
             Color(1.0, 1.0, 1.0, 0.55 * (1.0 - t)),
             lerpf(6.0, 1.5, t), true)
     for piece in pieces:
+        if float(piece["age"]) < 0.0:
+            continue
         var life_t := float(piece["age"]) / float(piece["life"])
         var alpha := 1.0 - clampf((life_t - 0.68) / 0.32, 0.0, 1.0)
         var size := float(piece["size"])
@@ -442,6 +460,8 @@ func _draw() -> void:
         draw_rect(rect, Color(0.08, 0.08, 0.16, 0.65 * alpha), false, 2.0)
     draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
     for spark in sparks:
+        if float(spark["age"]) < 0.0:
+            continue
         var t := float(spark["age"]) / float(spark["life"])
         _draw_star(spark["pos"], float(spark["size"]) * (1.0 - t * 0.6),
             Color(1.0, 0.86, 0.30, 0.95 * (1.0 - t)))
@@ -498,23 +518,42 @@ func _draw_vignette(view: Vector2, color: Color, strength: float) -> void:
 ## camada externa laranja e nucleo amarelo/branco.
 func _flame_tongue(base: Vector2, direction: Vector2, height: float,
         width: float, phase: float) -> void:
+    # Lingua curva em camadas (refino): lados em curva de Bezier com
+    # balanco duplo, ponta afilada e nucleo deslocado — fogo organico,
+    # nao triangulo geometrico.
     var side := Vector2(-direction.y, direction.x)
-    var sway := sin(clock * 10.0 + phase) * height * 0.16
-    var flicker := 0.82 + 0.28 * sin(clock * 13.0 + phase * 1.7)
-    var tip := base + direction * height * flicker + side * sway
-    var outer := PackedVector2Array([
-        base - side * width, base + direction * height * 0.35 - side * width * 0.55,
-        tip, base + direction * height * 0.35 + side * width * 0.55,
-        base + side * width])
-    draw_colored_polygon(outer, Color(1.0, 0.42, 0.05, 0.88))
-    var inner_tip := base + direction * height * 0.62 * flicker + side * sway * 0.6
-    var inner := PackedVector2Array([
-        base - side * width * 0.55, inner_tip, base + side * width * 0.55])
-    draw_colored_polygon(inner, Color(1.0, 0.78, 0.16, 0.95))
-    var core_tip := base + direction * height * 0.34 * flicker
-    draw_colored_polygon(PackedVector2Array([
-        base - side * width * 0.26, core_tip, base + side * width * 0.26]),
-        Color(1.0, 0.96, 0.72, 0.95))
+    var sway := sin(clock * 9.0 + phase) * height * 0.20 \
+        + sin(clock * 15.7 + phase * 2.3) * height * 0.06
+    var flicker := 0.84 + 0.24 * sin(clock * 12.0 + phase * 1.7) \
+        + 0.08 * sin(clock * 23.0 + phase * 3.1)
+    var layers := [
+        [1.18, 1.00, Color(0.92, 0.30, 0.04, 0.42)],
+        [0.92, 0.94, Color(1.0, 0.45, 0.06, 0.78)],
+        [0.60, 0.72, Color(1.0, 0.72, 0.14, 0.92)],
+        [0.32, 0.44, Color(1.0, 0.95, 0.68, 0.95)],
+    ]
+    for layer in layers:
+        var w := width * float(layer[0])
+        var h := height * flicker * float(layer[1])
+        var tip := base + direction * h + side * sway * float(layer[1])
+        var points := PackedVector2Array()
+        var steps := 7
+        for i in range(steps + 1):
+            var t := float(i) / float(steps)
+            var bulge := sin(t * PI) * 0.34 + (1.0 - t) * 0.66
+            var center := base.lerp(tip, pow(t, 0.82)) \
+                + side * sin(clock * 11.0 + phase + t * 4.2) \
+                * height * 0.045 * t
+            points.append(center - side * w * bulge)
+        for i in range(steps, -1, -1):
+            var t := float(i) / float(steps)
+            var bulge := sin(t * PI) * 0.34 + (1.0 - t) * 0.66
+            var center := base.lerp(tip, pow(t, 0.82)) \
+                + side * sin(clock * 11.0 + phase + t * 4.2) \
+                * height * 0.045 * t
+            points.append(center + side * w * bulge)
+        draw_colored_polygon(points, layer[2])
+
 
 func _draw_edge_flames(view: Vector2) -> void:
     var spacing := 64.0

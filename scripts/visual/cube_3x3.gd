@@ -36,12 +36,18 @@ uniform float rough = 0.16;
 void fragment() {
     float top_gloss = smoothstep(0.52, 0.98, UV.y) * 0.16;
     float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-    ALBEDO = albedo.rgb * (0.96 + top_gloss);
+    vec3 light_dir = normalize(vec3(-0.45, 0.85, 0.40));
+    float streak = pow(max(dot(reflect(-VIEW, NORMAL), light_dir),
+        0.0), 30.0);
+    float shade = 0.88 + 0.20 * clamp(NORMAL.y * 0.5 + 0.5, 0.0, 1.0);
+    vec3 col = albedo.rgb * (0.96 + top_gloss) * shade;
+    col = mix(vec3(dot(col, vec3(0.333))), col, 1.22);
+    ALBEDO = col;
     SPECULAR = gloss;
     ROUGHNESS = rough;
     METALLIC = 0.03;
     EMISSION = albedo.rgb * fresnel * rim_strength
-        + vec3(1.0) * top_gloss * 0.12;
+        + vec3(1.0) * (top_gloss * 0.12 + streak * 0.30);
 }
 """
 static var _gloss_cache: Dictionary = {}
