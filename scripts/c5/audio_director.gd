@@ -45,6 +45,8 @@ const SFX_KINDS := [
     "event", "freeze", "bomb", "mirror", "magnet",
     # Pacote Ajudantes: sons dos slimes (engolir, pronto, contratar, sono).
     "slime_gulp", "slime_ready", "slime_hire", "slime_sleep",
+    # Pacote 3: desbloqueio e mutador.
+    "unlock", "mutator",
 ]
 
 var music_player: AudioStreamPlayer
@@ -940,7 +942,8 @@ func _synthesize_effect(kind: String) -> AudioStreamWAV:
     match kind:
         "fugitive_lock", "shield_crack", "shield_break", "weak_point", "split", \
         "event", "freeze", "bomb", "mirror", "magnet", \
-        "slime_gulp", "slime_ready", "slime_hire", "slime_sleep":
+        "slime_gulp", "slime_ready", "slime_hire", "slime_sleep", \
+        "unlock", "mutator":
             return _synthesize_new_effect(kind)
     var duration := 0.34 if kind == "victory" else (0.45 if kind == "level" else 0.19)
     var count := int(RATE * duration)
@@ -989,6 +992,8 @@ func _synthesize_new_effect(kind: String) -> AudioStreamWAV:
         "slime_ready": duration = 0.46
         "slime_hire": duration = 0.52
         "slime_sleep": duration = 0.58
+        "unlock": duration = 0.72
+        "mutator": duration = 0.5
     var count := int(RATE * duration)
     var buffer := PackedFloat32Array()
     buffer.resize(count)
@@ -1098,6 +1103,25 @@ func _synthesize_new_effect(kind: String) -> AudioStreamWAV:
                 phase += TAU * float(notes[note_index]) / float(RATE)
                 value = (sin(phase) + 0.25 * sin(phase * 2.0)) * attack \
                     * exp(-7.0 * maxf(note_t, 0.0))
+            "unlock":
+                # Fanfarra curta de desbloqueio: arpejo maior subindo
+                # com sino final brilhante (C5 E5 G5 C6 E6).
+                var unlock_notes := [523.25, 659.25, 783.99, 1046.5, 1318.5]
+                var unlock_index := mini(4, int(p * 5.0))
+                var unlock_t := t - float(unlock_index) * duration / 5.0
+                phase += TAU * float(unlock_notes[unlock_index]) / float(RATE)
+                value = (sin(phase) + 0.3 * sin(phase * 2.0)
+                    + 0.12 * sin(phase * 3.0)) * attack \
+                    * exp(-5.0 * maxf(unlock_t, 0.0)) \
+                    + bright_noise * 0.06 * exp(-25.0 * maxf(unlock_t, 0.0))
+            "mutator":
+                # Varredura de regra nova: whoosh subindo com pulso grave.
+                var sweep := 240.0 + 980.0 * p * p
+                phase += TAU * sweep / float(RATE)
+                phase_b += TAU * 98.0 / float(RATE)
+                value = (0.7 * sin(phase) + 0.45 * sin(phase_b)) \
+                    * sin(PI * p) * attack \
+                    + bright_noise * 0.18 * sin(PI * p)
             "slime_sleep":
                 # Bocejo descendente sonolento com respiro de ruido.
                 var yawn_freq := 620.0 * pow(0.52, p)

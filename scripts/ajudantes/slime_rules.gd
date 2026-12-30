@@ -44,6 +44,11 @@ const COLORS := [
     {"name": "Laranja", "hex": "#ff9a3d"},
     {"name": "Roxo", "hex": "#a678ff"},
     {"name": "Amarelo", "hex": "#ffd93d"},
+    # Pacote 3: cores da trilha de desbloqueios (indices 6-9).
+    {"name": "Turquesa", "hex": "#2fe0c8"},
+    {"name": "Coral", "hex": "#ff7a66"},
+    {"name": "Dourado", "hex": "#ffbe2e"},
+    {"name": "Galáxia", "hex": "#6a3df0"},
 ]
 
 static func hire_price(current_count: int, discount_rate: float = 0.0) -> int:

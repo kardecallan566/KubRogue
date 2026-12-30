@@ -26,6 +26,8 @@ var wave_spawned := 0
 var wave_resolved := 0
 var stability := INITIAL_STABILITY
 var last_summary: Dictionary = {}
+## Pacote 3: mutador Estabilidade Fragil sobe para 40.
+var missed_penalty := MISSED_PENALTY
 
 func start_run() -> void:
     wallet.reset()
@@ -113,7 +115,7 @@ func finish_wave() -> Dictionary:
     # spawns are tracked separately; no coins are earned for them.
     var unresolved := active.size()
     var unseen := pending_count()
-    stability = maxi(0, stability - unresolved * MISSED_PENALTY)
+    stability = maxi(0, stability - unresolved * missed_penalty)
     last_summary = {
         "wave": wave_index + 1,
         "expected": total_expected(),
@@ -121,7 +123,7 @@ func finish_wave() -> Dictionary:
         "resolved": wave_resolved,
         "unresolved": unresolved,
         "unseen": unseen,
-        "penalty": unresolved * MISSED_PENALTY,
+        "penalty": unresolved * missed_penalty,
         "stability": stability,
         "coins": wallet.coins,
         "xp": wallet.xp

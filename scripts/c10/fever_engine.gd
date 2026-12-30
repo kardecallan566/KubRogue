@@ -17,6 +17,10 @@ var fever_remaining := 0.0
 var next_milestone := START_AT
 var wave_time_given := 0.0
 var activations := 0
+## Pacote 3: mutador Combo Selvagem (start_at 3) e carta Combo
+## Eterno (janela maior). Padroes = comportamento classico.
+var start_at := START_AT
+var combo_window := COMBO_WINDOW
 var solve_events: Dictionary = {}
 
 func begin_run() -> void:
@@ -29,7 +33,7 @@ func reset_wave() -> void:
     streak = 0
     last_solve_at = -999.0
     fever_remaining = 0.0
-    next_milestone = START_AT
+    next_milestone = start_at
     wave_time_given = 0.0
     solve_events.clear()
 
@@ -42,18 +46,18 @@ func tick(delta: float) -> bool:
     clock += delta
     var was_active := active()
     fever_remaining = maxf(0.0,fever_remaining - delta)
-    if streak > 0 and clock - last_solve_at > COMBO_WINDOW:
+    if streak > 0 and clock - last_solve_at > combo_window:
         streak = 0
-        next_milestone = START_AT
+        next_milestone = start_at
     return was_active and not active()
 
 func on_solve(id: int) -> Dictionary:
     if id <= 0 or solve_events.has(id):
         return {}
     solve_events[id] = true
-    if streak == 0 or clock - last_solve_at > COMBO_WINDOW:
+    if streak == 0 or clock - last_solve_at > combo_window:
         streak = 1
-        next_milestone = START_AT
+        next_milestone = start_at
     else:
         streak += 1
     last_solve_at = clock
@@ -68,7 +72,7 @@ func on_solve(id: int) -> Dictionary:
         else:
             fever_remaining = minf(MAX_FEVER_TIME,fever_remaining + 3.0)
             refreshed = true
-        next_milestone += START_AT
+        next_milestone += start_at
     var seconds := 0.0
     if active() and wave_time_given < MAX_SECONDS_PER_WAVE:
         seconds = minf(TIME_PER_FEVER_SOLVE,MAX_SECONDS_PER_WAVE - wave_time_given)
@@ -85,7 +89,7 @@ func coin_bonus() -> float:
     return FEVER_COIN_BONUS if active() else 0.0
 
 func progress_to_fever() -> int:
-    return mini(START_AT,streak % START_AT)
+    return mini(start_at,streak % start_at)
 
 func seconds_left() -> float:
     return fever_remaining

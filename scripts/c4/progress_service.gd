@@ -95,7 +95,7 @@ func _sanitize(raw: Dictionary) -> Dictionary:
         var colors: Array = []
         for n in range(3):
             var raw_color: Variant = slime_colors[n] if n < slime_colors.size() else n
-            colors.append(clampi(int(raw_color), 0, 5)
+            colors.append(clampi(int(raw_color), 0, 9)
                 if (raw_color is int or raw_color is float) else n)
         normalized["settings"]["slime_colors"] = colors
     normalized["tutorial_completed"] = raw.get("tutorial_completed", false) == true
@@ -214,7 +214,7 @@ func set_setting(id: String, value: Variant) -> bool:
             var raw_color: Variant = value[n] if n < value.size() else n
             if not (raw_color is int or raw_color is float):
                 return false
-            colors.append(clampi(int(raw_color), 0, 5))
+            colors.append(clampi(int(raw_color), 0, 9))
         normalized = colors
     elif not (value is bool):
         return false

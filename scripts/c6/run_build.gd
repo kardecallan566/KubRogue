@@ -13,7 +13,7 @@ func reroll_offer() -> bool:
     var fresh: Array[String] = []
     for card in CARDS:
         var id: String = card["id"]
-        if rank(id) < MAX_RANK and not previous.has(id):
+        if rank(id) < MAX_RANK and card_allowed(id) and not previous.has(id):
             fresh.append(id)
     if fresh.is_empty():
         return false
