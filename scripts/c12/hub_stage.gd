@@ -729,15 +729,27 @@ func _refresh() -> void:
         feedback_label.text = ""
 
 func _clear_modal() -> void:
+    dialog_box.add_theme_constant_override("separation", 13)
     for child in dialog_box.get_children():
         dialog_box.remove_child(child)
         child.queue_free()
 
 func _open_modal() -> void:
     VisualTheme.apply(dialog_center)
+    var was_visible := dialog_center.visible
     dialog_dim.visible = true
     dialog_center.visible = true
     modal_scroll.scroll_vertical = 0
+    if not was_visible:
+        dialog_dim.modulate.a = 0.0
+        modal_panel.pivot_offset = modal_panel.size * 0.5
+        modal_panel.scale = Vector2.ONE * 0.94
+        modal_panel.modulate.a = 0.0
+        var tween := create_tween().set_parallel(true)
+        tween.tween_property(dialog_dim, "modulate:a", 1.0, 0.22)
+        tween.tween_property(modal_panel, "modulate:a", 1.0, 0.22)
+        tween.tween_property(modal_panel, "scale", Vector2.ONE, 0.34) \
+            .set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 func _close_modal() -> void:
     dialog_dim.visible = false
@@ -754,24 +766,23 @@ func _mode_card(parent: Node, icon: String, title: String,
         subtitle: String, detail: String, action: Callable, color: String) -> void:
     var card := PanelContainer.new()
     card.name = "Mode_%s" % ("Daily" if title.contains("DIA") else "Normal")
-    card.custom_minimum_size = Vector2(310,168)
+    card.custom_minimum_size = Vector2(310,112)
     card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     card.set_meta("skill_category","Controle" if title.contains("DIA") else "Moedas")
     parent.add_child(card)
     var column := VBoxContainer.new()
-    column.add_theme_constant_override("separation",6)
+    column.add_theme_constant_override("separation",2)
     card.add_child(column)
-    var mark := _label(column,icon,28)
-    mark.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    var head := _label(column,title,21)
+    var head := _label(column,icon + "  " + title,19)
     head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    var explanation := _label(column,subtitle,14)
+    var explanation := _label(column,subtitle,13)
     explanation.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    explanation.custom_minimum_size.y = 24
+    explanation.custom_minimum_size.y = 0
     var extra := _label(column,detail,12)
     extra.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     extra.name = "Muted"
     var play := _button(column,"JOGAR",action,220)
+    play.custom_minimum_size = Vector2(220, 40)
     play.set_meta("arcade_variant",color)
     play.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 
@@ -779,17 +790,17 @@ func _phase_card(parent: Node, phase: Dictionary) -> void:
     var id := String(phase["id"])
     var card := PanelContainer.new()
     card.name = "Phase_" + id
-    card.custom_minimum_size = Vector2(296, 196)
+    card.custom_minimum_size = Vector2(300, 150)
     card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     card.set_meta("skill_category", "Moedas" if id == "crepusculo" else "Controle")
     parent.add_child(card)
     var column := VBoxContainer.new()
-    column.add_theme_constant_override("separation", 5)
+    column.add_theme_constant_override("separation", 3)
     card.add_child(column)
     var thumb := TextureRect.new()
     thumb.name = "PhaseThumb_" + id
     thumb.texture = PhaseCatalog.texture_for(id)
-    thumb.custom_minimum_size = Vector2(264, 72)
+    thumb.custom_minimum_size = Vector2(272, 42)
     thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
     thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
     thumb.clip_contents = true
@@ -804,6 +815,7 @@ func _phase_card(parent: Node, phase: Dictionary) -> void:
     modifier.name = "Muted"
     modifier.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     var choose := _button(column, "SELECIONAR", func(): _select_phase(id), 205)
+    choose.custom_minimum_size = Vector2(205, 38)
     choose.name = "PhaseSelect_" + id
     phase_buttons[id] = choose
 
@@ -823,13 +835,11 @@ func _select_phase(id: String) -> void:
 func _show_play_modes() -> void:
     _clear_modal()
     phase_buttons.clear()
-    _set_modal_dimensions(1020, 640)
-    var headline := _label(dialog_box, "ESCOLHA A FASE E O MODO", 25)
+    _set_modal_dimensions(1060, 664)
+    dialog_box.add_theme_constant_override("separation", 7)
+    var headline := _label(dialog_box, "ESCOLHA A FASE E O MODO", 24)
     headline.name = "Title"
     headline.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    var subtitle := _label(dialog_box,
-        "Três fases liberadas, dez ondas em dois atos em cada uma. A fase vale para os dois modos.", 14)
-    subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     var phases := HBoxContainer.new()
     phases.name = "PhaseCards"
     phases.add_theme_constant_override("separation", 14)
@@ -841,7 +851,7 @@ func _show_play_modes() -> void:
     if meta != null and not meta.tree_nodes.is_empty():
         var tree_lines := ProgressRules.bonus_summary(meta.tree_nodes)
         var tree_label := _label(dialog_box,
-            "🌳 ÁRVORE ATIVA: " + " · ".join(tree_lines), 13)
+            "🌳 ÁRVORE ATIVA: " + " · ".join(tree_lines), 12)
         tree_label.name = "TreeSummary"
         tree_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     var choices := HBoxContainer.new()
@@ -857,8 +867,9 @@ func _show_play_modes() -> void:
         today+"  ·  MUTADOR: "+String(daily_entry.get("name", "")).to_upper(),
         _start_daily,"blue")
     for mode_card in choices.get_children():
-        (mode_card as PanelContainer).custom_minimum_size.y = 168
+        (mode_card as PanelContainer).custom_minimum_size.y = 112
     var back := _button(dialog_box,"VOLTAR",_close_modal,165)
+    back.custom_minimum_size = Vector2(165, 36)
     back.set_meta("compact",true)
     _open_modal()
 
@@ -889,14 +900,14 @@ func _open_game() -> void:
 func _build_mutator_picker() -> void:
     mutator_buttons.clear()
     var head := _label(dialog_box,
-        "MUTADORES — RISCO E RECOMPENSA (ESCOLHA ATÉ 2)", 17)
+        "MUTADORES — RISCO E RECOMPENSA (ESCOLHA ATÉ 2)", 16)
     head.name = "MutatorHead"
     head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     var grid := GridContainer.new()
     grid.name = "MutatorGrid"
     grid.columns = 4
-    grid.add_theme_constant_override("h_separation", 10)
-    grid.add_theme_constant_override("v_separation", 10)
+    grid.add_theme_constant_override("h_separation", 8)
+    grid.add_theme_constant_override("v_separation", 8)
     dialog_box.add_child(grid)
     for entry in MetaRules.MUTATORS:
         var id := String(entry["id"])
@@ -911,12 +922,12 @@ func _build_mutator_picker() -> void:
         var btn := _button(grid, caption,
             func(): _toggle_mutator(id), 228)
         btn.name = "Mutator_" + id
-        btn.custom_minimum_size = Vector2(228, 50)
+        btn.custom_minimum_size = Vector2(232, 42)
         btn.toggle_mode = true
         btn.disabled = not unlocked_now
         btn.tooltip_text = String(entry["detail"])
         mutator_buttons[id] = btn
-    mutator_status_label = _label(dialog_box, "", 14)
+    mutator_status_label = _label(dialog_box, "", 13)
     mutator_status_label.name = "MutatorStatus"
     mutator_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     _refresh_mutator_picker()
