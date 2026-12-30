@@ -28,6 +28,10 @@ const Mechanics = preload("res://scripts/pacote1/active_mechanics.gd")
 ## Pacote Dopamina: festa visual/sonora (explosao, moedas, fogo).
 const Juice = preload("res://scripts/dopamina/juice_layer.gd")
 const DopamineRules = preload("res://scripts/dopamina/dopamine_rules.gd")
+## Pacote Ajudantes: bichinhos de automacao que assistem sem substituir.
+const SlimeRules = preload("res://scripts/ajudantes/slime_rules.gd")
+const SlimeTeam = preload("res://scripts/ajudantes/slime_team.gd")
+const SlimeLayer = preload("res://scripts/ajudantes/slime_layer.gd")
 const ACTION_INTERVAL := 0.34
 const ROTATION_DURATION := 0.26
 const TARGET_RADIUS := 0.95
@@ -134,6 +138,10 @@ var workshop_center: CenterContainer
 var workshop_balance: Label
 var workshop_message: Label
 var workshop_rows: Dictionary = {}
+var slime_team: SlimeTeam
+var slime_layer: SlimeLayer
+var workshop_team_rows: Dictionary = {}
+var _slime_heart_clock := 0.0
 var workshop_open := false
 var phase: Dictionary = {}
 var phase_name_label: Label
@@ -205,6 +213,19 @@ func _ready() -> void:
     workshop = Workshop.new()
     routes = RouteService.new()
     fever = FeverEngine.new()
+    slime_team = SlimeTeam.new()
+    var saved_colors: Variant = progress.data["settings"].get("slime_colors", [0, 1, 2])
+    if saved_colors is Array:
+        slime_team.saved_colors = saved_colors.duplicate()
+    slime_layer = SlimeLayer.new()
+    slime_layer.name = "SlimeLayer"
+    add_child(slime_layer)
+    slime_layer.juice = juice
+    slime_layer.camera = camera
+    slime_layer.on_eat = _slime_eat
+    slime_layer.on_assemble_turn = _slime_assemble_turn
+    slime_layer.on_event = _slime_event
+    slime_layer.setup(slime_team)
     camera_home = camera.position
     restart_run()
 
@@ -336,6 +357,7 @@ func _collect_weak_point() -> void:
     _clear_weak_point()
     weak_timer = 0.0
     if _credit_bonus(Mechanics.WEAK_POINT_COINS, 6000):
+        _slime_gain(slime_team.on_weak_point())
         _sound("weak_point")
         _spark(root.position + Vector3(0, 1.2, 0), "coins")
         if juice != null:
@@ -414,6 +436,8 @@ func _tick_mechanics(delta: float, ground: Variant) -> void:
     # Fugitivo + escudo + rastro.
     for id in actors.keys():
         var item: Dictionary = actors[id]
+        if bool(item.get("eaten", false)):
+            continue
         var root: Node3D = item["root"]
         var kind: String = String(item["kind"])
         if item.has("shield"):
@@ -447,7 +471,8 @@ func _tick_mechanics(delta: float, ground: Variant) -> void:
         for id in actors.keys():
             var item: Dictionary = actors[id]
             var cube: CubeBase = item["cube"]
-            if bool(item["awarded"]) or cube.is_solved() or cube.movement_busy:
+            if bool(item["awarded"]) or bool(item.get("eaten", false)) \
+                    or cube.is_solved() or cube.movement_busy:
                 continue
             if animation_clock < float(item.get("locked_until", 0.0)):
                 continue
@@ -488,6 +513,8 @@ func _tick_mechanics(delta: float, ground: Variant) -> void:
         if cycle < Mechanics.GUST_SECONDS:
             for id in actors.keys():
                 var item: Dictionary = actors[id]
+                if bool(item.get("eaten", false)):
+                    continue
                 var root: Node3D = item["root"]
                 var pos := Vector2(root.position.x, root.position.z)
                 pos.x += gust_direction * Mechanics.GUST_SPEED * delta
@@ -1126,6 +1153,120 @@ func _style_fever_panel(active_now: bool) -> void:
         Color("#965522") if active_now else Color("#376756"))
     _fever_styled = active_now
 
+
+# --- Pacote Ajudantes: slimes (regra fica aqui) ---
+
+## Recarga de energia acordou algum slime.
+func _slime_gain(woke: Array) -> void:
+    for index in woke:
+        _sound("slime_ready")
+        _slime_heart(int(index))
+        message_label.text = "O slime %s acordou! A equipe esta ativa." % \
+            SlimeRules.color_name(slime_team.color_index(int(index)))
+
+func _slime_heart(index: int) -> void:
+    if juice == null or slime_layer == null:
+        return
+    if animation_clock - _slime_heart_clock < 0.8:
+        return
+    _slime_heart_clock = animation_clock
+    juice.floating_text(slime_layer.slime_screen_pos(index), "♥", 40,
+        Color("#ff7aa8"))
+
+## Slime alcancou o kubo: engole. O kubo real sai do campo e fica
+## dentro do corpo translucido montando; a onda so fecha quando a
+## recompensa for coletada pelo clique do jogador (ou auto-coletada
+## se ja estiver pronta quando o relogio zerar).
+func _slime_eat(index: int, id: int) -> bool:
+    if not actors.has(id):
+        return false
+    var item: Dictionary = actors[id]
+    if bool(item["awarded"]) or bool(item.get("eaten", false)):
+        return false
+    var shield_broken := true
+    if item.has("shield"):
+        shield_broken = (item["shield"] as Mechanics.Shield).broken
+    if not SlimeRules.edible(String(item["kind"]),
+            bool(item.get("boss", false)), shield_broken):
+        return false
+    var cube: CubeBase = item["cube"]
+    if cube.is_solved() or cube.movement_busy:
+        return false
+    item["eaten"] = true
+    item["eaten_by"] = index
+    var root: Node3D = item["root"]
+    var slime_root: Node3D = slime_layer._visuals[index]["root"]
+    root.reparent(slime_root, false)
+    root.scale = Vector3.ONE * (0.22 if String(item["kind"]) == "elite" else 0.28)
+    root.rotation = Vector3.ZERO
+    if item.has("ring"):
+        (item["ring"] as MeshInstance3D).visible = false
+    if item.has("accent") and is_instance_valid(item["accent"]):
+        (item["accent"] as Node3D).visible = false
+    if focused_id == id:
+        focused_id = -1
+    if weak_target_id == id:
+        _clear_weak_point()
+    _sound("slime_gulp")
+    _spark(slime_root.position + Vector3(0, 0.9, 0), "coins", "GLUP!")
+    message_label.text = "O slime devorou o %s! Montando dentro dele..." % \
+        String(director.variant_info(item["kind"])["label"])
+    _update_hud()
+    return true
+
+## Um giro de montagem dentro do slime.
+func _slime_assemble_turn(id: int) -> void:
+    if not actors.has(id) or director.phase != WaveRules.Phase.RUNNING:
+        return
+    var item: Dictionary = actors[id]
+    if not bool(item.get("eaten", false)):
+        return
+    var cube: CubeBase = item["cube"]
+    if cube.movement_busy or cube.is_solved():
+        return
+    await cube.solve_next_move(0.22)
+
+## Clique do jogador no slime pronto: estoura a recompensa com a
+## festa completa (mesma resolucao do giro do jogador, credito unico).
+func _slime_collect(index: int) -> void:
+    if action_locked or slime_layer == null:
+        return
+    var ready := slime_layer.ready_ids(index)
+    if ready.is_empty():
+        return
+    var id := int(ready[0])
+    if not actors.has(id):
+        slime_layer.remove_carried(id)
+        return
+    action_locked = true
+    slime_layer.remove_carried(id)
+    _sound("slime_gulp")
+    await _resolve_solved_actor(id, 0)
+    action_locked = false
+    if pending_credits.is_empty() and director.ready_to_finish():
+        _finish_wave()
+    elif pending_credits.is_empty() and build.pending > 0:
+        _show_cards()
+    _update_hud()
+
+func _slime_event(event: String, index: int, _cube_id: int) -> void:
+    match event:
+        "sleep":
+            _sound("slime_sleep")
+            message_label.text = "O slime %s cansou e dormiu. Resolva kubos para recarregar!" % \
+                SlimeRules.color_name(slime_team.color_index(index))
+        "wake":
+            _sound("slime_ready")
+            _slime_heart(index)
+        "ready":
+            _sound("slime_ready")
+            _slime_heart(index)
+            message_label.text = "Kubo montado dentro do slime %s! Clique nele para estourar a recompensa!" % \
+                SlimeRules.color_name(slime_team.color_index(index))
+        "eat":
+            _slime_heart(index)
+
+
 func _build_workshop_overlay(overlay: CanvasLayer) -> void:
     workshop_overlay = ColorRect.new()
     workshop_overlay.name = "WorkshopBackdrop"
@@ -1140,11 +1281,17 @@ func _build_workshop_overlay(overlay: CanvasLayer) -> void:
     overlay.add_child(workshop_center)
     var panel := PanelContainer.new()
     panel.name = "WorkshopPanel"
-    panel.custom_minimum_size = Vector2(690,0)
+    panel.custom_minimum_size = Vector2(726,0)
     workshop_center.add_child(panel)
+    var scroll := ScrollContainer.new()
+    scroll.name = "WorkshopScroll"
+    scroll.custom_minimum_size = Vector2(706,628)
+    scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+    panel.add_child(scroll)
     var body := VBoxContainer.new()
     body.add_theme_constant_override("separation",10)
-    panel.add_child(body)
+    body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    scroll.add_child(body)
     var heading := _add_label(body,"◈  OFICINA DO CUBISTA",24)
     heading.name = "Title"
     heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1181,6 +1328,55 @@ func _build_workshop_overlay(overlay: CanvasLayer) -> void:
         button.pressed.connect(_buy_workshop_upgrade.bind(id))
         section.add_child(button)
         workshop_rows[id] = {"button":button,"card":card}
+    # Pacote Ajudantes: equipe de slimes (contratar/upar/cor).
+    var team_heading := _add_label(body,
+        "●  EQUIPE DE SLIMES — devoram kubos e montam dentro do corpo",18)
+    team_heading.name = "TeamTitle"
+    team_heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    var team_hint := _add_label(body,
+        "Kubo montado dentro do slime: clique nele para estourar a recompensa. Upar cresce o slime e a capacidade (1 → 2 → 3 kubos). Montar drena energia; resolver recarrega. Chefes nunca sao comidos.",12)
+    team_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    team_hint.autowrap_mode = TextServer.AUTOWRAP_WORD
+    var team_cards := HBoxContainer.new()
+    team_cards.name = "WorkshopTeamCards"
+    team_cards.add_theme_constant_override("separation",10)
+    body.add_child(team_cards)
+    for slot in range(SlimeRules.MAX_SLIMES):
+        var card := PanelContainer.new()
+        card.name = "Slime_%d" % slot
+        card.custom_minimum_size = Vector2(222,210)
+        card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+        team_cards.add_child(card)
+        var section := VBoxContainer.new()
+        section.add_theme_constant_override("separation",4)
+        card.add_child(section)
+        var portrait := _add_label(section,"●",54)
+        portrait.name = "Portrait"
+        portrait.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+        var label := _add_label(section,"Slime",16)
+        label.name = "Title"
+        label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+        var role := _add_label(section,"",12)
+        role.name = "Role"
+        role.autowrap_mode = TextServer.AUTOWRAP_WORD
+        role.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+        var color_button := Button.new()
+        color_button.name = "Color_%d" % slot
+        color_button.set_meta("arcade_variant","blue")
+        color_button.custom_minimum_size = Vector2(190,34)
+        color_button.text = "COR: Verde"
+        color_button.pressed.connect(_cycle_slime_color.bind(slot))
+        section.add_child(color_button)
+        var button := Button.new()
+        button.name = "Hire_%d" % slot
+        button.set_meta("arcade_variant","teal")
+        button.custom_minimum_size = Vector2(190,38)
+        button.pressed.connect(_buy_slime.bind(slot))
+        section.add_child(button)
+        workshop_team_rows[slot] = {"button":button,"card":card,
+            "title":label,"role":role,"portrait":portrait,
+            "color_button":color_button}
+
     workshop_message = _add_label(body,"",13)
     workshop_message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     var back := Button.new()
@@ -1205,6 +1401,95 @@ func _refresh_workshop() -> void:
         btn.text = "NV MÁXIMO" if cost < 0 else "NV %d → %d  ·  %d MOEDAS" % [
             workshop.rank(id),workshop.rank(id)+1,cost]
         btn.disabled = cost < 0 or cost > available
+    for slot in range(SlimeRules.MAX_SLIMES):
+        var row: Dictionary = workshop_team_rows[slot]
+        var btn: Button = row["button"]
+        var title: Label = row["title"]
+        var role: Label = row["role"]
+        var portrait: Label = row["portrait"]
+        var color_button: Button = row["color_button"]
+        if slot < slime_team.count():
+            var lvl: int = slime_team.level(slot)
+            var color_idx: int = slime_team.color_index(slot)
+            title.text = "Slime %s · NV %d" % [
+                SlimeRules.color_name(color_idx), lvl]
+            role.text = "Capacidade: %d kubo(s) dentro · monta a cada %.1fs" % [
+                SlimeRules.capacity(lvl), SlimeRules.turn_interval(lvl, false)]
+            portrait.add_theme_color_override("font_color",
+                SlimeRules.color_of(color_idx))
+            color_button.text = "COR: %s" % SlimeRules.color_name(color_idx)
+            color_button.disabled = false
+            var ucost: int = SlimeRules.upgrade_price(lvl,
+                workshop.discount_rate)
+            if ucost < 0:
+                btn.text = "NV %d · MAXIMO" % lvl
+                btn.disabled = true
+            else:
+                btn.text = "CRESCER NV %d → %d · %d MOEDAS" % [
+                    lvl, lvl + 1, ucost]
+                btn.disabled = ucost > available
+        elif slot == slime_team.count():
+            var hcost: int = SlimeRules.hire_price(slot,
+                workshop.discount_rate)
+            var color_idx2: int = int(slime_team.saved_colors[slot]) \
+                if slot < slime_team.saved_colors.size() else slot
+            title.text = "Novo slime"
+            role.text = "Devora kubos e monta dentro do corpo (capacidade 1)"
+            portrait.add_theme_color_override("font_color",
+                SlimeRules.color_of(color_idx2))
+            color_button.text = "COR: %s" % SlimeRules.color_name(color_idx2)
+            color_button.disabled = true
+            btn.text = "CONTRATAR · %d MOEDAS" % hcost
+            btn.disabled = hcost > available
+        else:
+            title.text = "Vaga %d" % (slot + 1)
+            role.text = "Contrate o slime anterior primeiro"
+            portrait.add_theme_color_override("font_color",
+                Color(0.6, 0.65, 0.6))
+            color_button.text = "COR: —"
+            color_button.disabled = true
+            btn.text = "BLOQUEADO"
+            btn.disabled = true
+
+func _buy_slime(slot: int) -> void:
+    if not workshop_open or director.phase != WaveRules.Phase.BETWEEN:
+        return
+    var ok := false
+    if slot < slime_team.count():
+        ok = slime_team.upgrade(slot, progress, director.wallet.coins,
+            workshop)
+        if ok:
+            workshop_message.text = "O slime %s cresceu para o NV %d! Capacidade: %d kubos dentro." % [
+                SlimeRules.color_name(slime_team.color_index(slot)),
+                slime_team.level(slot),
+                SlimeRules.capacity(slime_team.level(slot))]
+    elif slot == slime_team.count():
+        ok = slime_team.hire(progress, director.wallet.coins, workshop)
+        if ok:
+            workshop_message.text = "Slime %s entrou para a equipe! Ele devora kubos e monta dentro do corpo." % \
+                SlimeRules.color_name(slime_team.color_index(slot))
+    if not ok:
+        workshop_message.text = slime_team.last_error
+        _sound("error")
+        return
+    _sound("slime_hire")
+    _sound("slime_gulp")
+    if slime_layer != null:
+        slime_layer.refresh_team()
+    _refresh_workshop()
+    _update_hud()
+
+func _cycle_slime_color(slot: int) -> void:
+    if not workshop_open or slot >= slime_team.count():
+        return
+    var next := slime_team.cycle_color(slot)
+    progress.set_setting("slime_colors", slime_team.saved_colors.duplicate())
+    workshop_message.text = "Cor do slime: %s (fica salva para as proximas runs)." % \
+        SlimeRules.color_name(next)
+    _sound("tap")
+    if slime_layer != null:
+        slime_layer.refresh_team()
+    _refresh_workshop()
 
 func _open_workshop() -> void:
     if director == null or director.phase != WaveRules.Phase.BETWEEN \
@@ -1702,6 +1987,9 @@ func restart_run() -> void:
     director = WaveRules.new(build)
     build.reset(run_seed)
     workshop.begin_run()
+    if slime_team != null:
+        slime_team.begin_run()
+        slime_layer.refresh_team()
     workshop.discount_rate = PhaseCatalog.workshop_discount(String(phase.get("id", "jardim")))
     routes.begin_run(run_seed)
     fever.begin_run()
@@ -1875,7 +2163,7 @@ func _spawn_actor(ticket: Dictionary, p: Vector2, opts: Dictionary = {}) -> void
     var actor_data := {
         "root": root, "cube": cube, "ring": ring,
         "kind": kind, "home": Vector2(p.x, p.y),
-        "awarded": false, "accent": accent,
+        "awarded": false, "accent": accent, "eaten": false,
         "locked_until": 0.0, "trail_clock": 0.0,
         "giant": bool(opts.get("giant", false)),
         "child": bool(opts.get("child", false)),
@@ -2066,7 +2354,8 @@ func _find_target(point: Vector3) -> int:
     for id in actors:
         var item: Dictionary = actors[id]
         var cubie: CubeBase = item["cube"]
-        if cubie.movement_busy or cubie.is_solved() or bool(item["awarded"]):
+        if cubie.movement_busy or cubie.is_solved() or bool(item["awarded"]) \
+                or bool(item.get("eaten", false)):
             continue
         var actor_root: Node3D = item["root"]
         var distance := Vector2(point.x, point.z).distance_to(
@@ -2189,6 +2478,11 @@ func _process(delta: float) -> void:
     mouse_was_pressed = mouse_pressed
     if playing and not frozen:
         _tick_mechanics(delta, ground)
+    if slime_layer != null:
+        slime_layer.reduced_particles = _reduced_particles()
+        slime_layer.tick(delta if not frozen else 0.0, actors,
+            director.wave_index, fever.active(), playing,
+            animation_clock)
     # Combo/Fever fogo + urgencia: a camada de festa desenha as
     # chamas do medidor, as bordas do Fever e a vinheta dos 10 s.
     # Com particulas reduzidas, a borda estatica antiga assume.
@@ -2264,6 +2558,10 @@ func _process(delta: float) -> void:
         director.tick(delta)
     _spawn_one_if_possible()
     if pressed_edge and ground is Vector3 and not on_ui:
+        var ready_slime := slime_layer.ready_slime_at(
+            Vector2(ground.x, ground.z)) if slime_layer != null else -1
+        if ready_slime >= 0:
+            _slime_collect(ready_slime)
         var collected_coin := false
         for i in range(rain_coins.size() - 1, -1, -1):
             var coin_root: Node3D = rain_coins[i]["root"]
@@ -2274,6 +2572,7 @@ func _process(delta: float) -> void:
                 rain_coins.remove_at(i)
                 collected_coin = true
                 if _credit_bonus(Mechanics.RAIN_COIN_VALUE, 5000):
+                    _slime_gain(slime_team.on_coin())
                     _sound("coins")
                     _spark(coin_pos, "coins")
                     if juice != null:
@@ -2303,7 +2602,8 @@ func solve_actor_move(id: int) -> void:
         return
     var item: Dictionary = actors[id]
     var cube: CubeBase = item["cube"]
-    if cube.movement_busy or cube.is_solved() or bool(item["awarded"]):
+    if cube.movement_busy or cube.is_solved() or bool(item["awarded"]) \
+            or bool(item.get("eaten", false)):
         return
     item["squash_age"] = 0.0 # squash & stretch do clique
     if Mechanics.shield_active(String(item["kind"]), director.wave_index) \
@@ -2390,7 +2690,8 @@ func _free_turn_eligible(id: int) -> bool:
         return false
     var item: Dictionary = actors[id]
     var cube: CubeBase = item["cube"]
-    return not bool(item["awarded"]) and not cube.is_solved() \
+    return not bool(item["awarded"]) and not bool(item.get("eaten", false)) \
+        and not cube.is_solved() \
         and not cube.movement_busy and not _needs_click_action(id)
 
 ## Aplica giros gratis animados; se o cubo fechar, a recompensa flui pela
@@ -2523,6 +2824,9 @@ func _resolve_solved_actor(id: int, chain_depth: int) -> void:
             juice.floating_text(burst_at + Vector2(0, 62),
                 "+%d XP" % int(reward["xp"]), 34, Color("#7df0c8"))
         _fly_coins(solved_pos, int(counts["coins"]))
+        _slime_gain(slime_team.on_solve())
+        if slime_layer != null:
+            slime_layer.celebrate_all()
         if mirror_used:
             _spark(solved_pos + Vector3(0.0, cube.position.y + 0.7, 0.0),
                 "coins", "🪞 ESPELHO MÁGICO x2!")
@@ -2649,6 +2953,27 @@ func _display_final_report() -> void:
 func _finish_wave() -> void:
     if action_locked or director == null or not pending_credits.is_empty():
         return
+    # Justica com o jogador: kubo ja MONTADO dentro do slime quando o
+    # relogio zera e auto-coletado antes do resumo (nao vira penalidade).
+    # Kubo ainda montando conta como nao resolvido, como no campo.
+    if slime_layer != null:
+        var ready_any := false
+        for i in range(slime_team.count()):
+            if not slime_layer.ready_ids(i).is_empty():
+                ready_any = true
+        if ready_any and director.time_left <= 0.0:
+            action_locked = true
+            for i in range(slime_team.count()):
+                while not slime_layer.ready_ids(i).is_empty():
+                    var rid := int(slime_layer.ready_ids(i)[0])
+                    slime_layer.remove_carried(rid)
+                    if actors.has(rid):
+                        await _resolve_solved_actor(rid, 0)
+                    if not is_inside_tree() or not pending_credits.is_empty():
+                        break
+            action_locked = false
+            if not pending_credits.is_empty():
+                return
     var summary: Dictionary = director.finish_wave()
     if summary.is_empty():
         return
