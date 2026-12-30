@@ -8,6 +8,9 @@ const CubePreview = preload("res://scripts/c8/species_preview.gd")
 const PhaseCatalog = preload("res://scripts/fases/phase_catalog.gd")
 const HubWidgets = preload("res://scripts/fases/hub_widgets.gd")
 const FontService = preload("res://scripts/fases/font_service.gd")
+const MetaRules = preload("res://scripts/pacote3/meta_rules.gd")
+const MetaScript = preload("res://scripts/pacote3/meta_service.gd")
+const Juice = preload("res://scripts/dopamina/juice_layer.gd")
 ## Explicit script dependency so 'godot .' works with a fresh .godot/ cache.
 ## The autoload is still registered as /root/KubeSession in project.godot.
 const ProgressScript = preload("res://scripts/c4/progress_service.gd")
@@ -35,6 +38,20 @@ var logo_base_y: Array[float] = []
 var play_button: Button
 var hub_time := 0.0
 var hovered_button: Button
+## Pacote 3: meta-progressao (desbloqueios + mutadores).
+var meta: MetaScript
+var next_unlock_title: Label
+var next_unlock_detail: Label
+var next_unlock_bar: ProgressBar
+var daily_mutator_label: Label
+var mutator_buttons: Dictionary = {}
+var mutator_status_label: Label
+var celebration_dim: ColorRect
+var celebration_panel: PanelContainer
+var celebration_title: Label
+var celebration_detail: Label
+var hub_juice: Juice
+var _celebrating_id := ""
 
 func _ready() -> void:
     # Pacote 2: hub volta ao tema neutro/alegre, sem intensidade.
@@ -48,12 +65,17 @@ func _ready() -> void:
     challenge = get_node("/root/KubeChallenge") as ChallengeScript
     journal = get_node("/root/KubeJournal") as JournalScript
     history = get_node("/root/KubeHistory") as HistoryScript
+    meta = get_node_or_null("/root/KubeMeta") as MetaScript
     _build_ui()
     session.progress_changed.connect(_refresh)
     challenge.records_changed.connect(_refresh)
     journal.journal_changed.connect(_refresh)
     history.history_changed.connect(_refresh)
+    if meta != null:
+        meta.meta_changed.connect(_refresh)
     _refresh()
+    # Desbloqueio novo (inclusive credito retroativo) celebra na hub.
+    call_deferred("_maybe_show_celebration")
 
 func _label(parent: Node, content: String, font_size: int = 18) -> Label:
     var lbl := Label.new()
@@ -197,8 +219,9 @@ func _build_logo(parent: Node) -> void:
         widths.append(w)
         total += w
     var x := (840.0 - total) * 0.5
-    var cream := Color("#fff6d8")
-    var gold := Color("#ffd75e")
+    var golden_logo := meta != null and meta.has_unlock("logo_dourado")
+    var cream := Color("#fff3b0") if golden_logo else Color("#fff6d8")
+    var gold := Color("#ffb703") if golden_logo else Color("#ffd75e")
     for i in range(word.length()):
         var letter := Label.new()
         letter.name = "LogoLetter_%d" % i
@@ -209,7 +232,8 @@ func _build_logo(parent: Node) -> void:
         letter.add_theme_color_override("font_color",
             cream.lerp(gold, float(i) / float(word.length() - 1)))
         letter.add_theme_constant_override("outline_size", 20)
-        letter.add_theme_color_override("font_outline_color", Color("#2e7d32"))
+        letter.add_theme_color_override("font_outline_color",
+            Color("#7a4a00") if golden_logo else Color("#2e7d32"))
         letter.add_theme_color_override("font_shadow_color",
             Color(0.10, 0.32, 0.16, 0.55))
         letter.add_theme_constant_override("shadow_offset_x", 0)
@@ -236,7 +260,9 @@ func _build_logo(parent: Node) -> void:
     ribbon_style.border_width_bottom = 5
     ribbon.add_theme_stylebox_override("panel", ribbon_style)
     parent.add_child(ribbon)
-    var subtitle := _hub_label(ribbon, "✦ JARDIM DOS CUBOS · ROGUELITE ✦",
+    var subtitle := _hub_label(ribbon,
+        "★ JARDIM DOS CUBOS · LENDÁRIO ★" if golden_logo
+            else "✦ JARDIM DOS CUBOS · ROGUELITE ✦",
         21, Color("#5d6b1f"))
     subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     subtitle.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -397,7 +423,7 @@ func _build_ui() -> void:
     daily_card.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
     daily_card.offset_left = 22
     daily_card.offset_right = 402
-    daily_card.offset_top = -178
+    daily_card.offset_top = -216
     daily_card.offset_bottom = -22
     var daily_style := _pill_style(Color(1.0, 0.99, 0.94, 0.95),
         Color("#57b93e"), 22)
@@ -425,6 +451,9 @@ func _build_ui() -> void:
     collection_label = _hub_label(daily_column, "", 14,
         Color("#737a6d"), false)
     collection_label.name = "CollectionLabel"
+    daily_mutator_label = _hub_label(daily_column, "", 14,
+        Color("#8a5a00"))
+    daily_mutator_label.name = "DailyMutatorLabel"
     var daily_play := _button(daily_column, "▶ JOGAR O DESAFIO",
         _start_daily, 196)
     daily_play.name = "DailyPlayButton"
@@ -462,6 +491,46 @@ func _build_ui() -> void:
         Color("#8a3b2e"))
     feedback_label.visible = false
 
+    # Pacote 3: card do proximo desbloqueio (canto inferior direito,
+    # acima do selo) — motivo para voltar, com progresso visivel.
+    var unlock_card := PanelContainer.new()
+    unlock_card.name = "NextUnlockCard"
+    unlock_card.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+    unlock_card.offset_left = -402
+    unlock_card.offset_right = -22
+    unlock_card.offset_top = -208
+    unlock_card.offset_bottom = -76
+    var unlock_style := _pill_style(Color(1.0, 0.98, 0.90, 0.96),
+        Color("#d9a441"), 22)
+    unlock_style.border_width_bottom = 5
+    unlock_card.add_theme_stylebox_override("panel", unlock_style)
+    add_child(unlock_card)
+    var unlock_column := VBoxContainer.new()
+    unlock_column.add_theme_constant_override("separation", 3)
+    unlock_card.add_child(unlock_column)
+    var unlock_head := _hub_label(unlock_column,
+        "★ PRÓXIMO DESBLOQUEIO", 15, Color("#8a5a00"))
+    unlock_head.name = "NextUnlockHead"
+    next_unlock_title = _hub_label(unlock_column, "", 17,
+        Color("#39413a"))
+    next_unlock_title.name = "NextUnlockTitle"
+    next_unlock_bar = ProgressBar.new()
+    next_unlock_bar.name = "NextUnlockBar"
+    next_unlock_bar.custom_minimum_size = Vector2(320, 10)
+    next_unlock_bar.show_percentage = false
+    next_unlock_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    unlock_column.add_child(next_unlock_bar)
+    next_unlock_detail = _hub_label(unlock_column, "", 13,
+        Color("#737a6d"), false)
+    next_unlock_detail.name = "NextUnlockDetail"
+    var collection_button := _button(unlock_column, "COLEÇÃO ▸",
+        _show_collection, 150)
+    collection_button.name = "CollectionButton"
+    collection_button.custom_minimum_size = Vector2(150, 30)
+    collection_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+    collection_button.set_meta("arcade_variant", "gold")
+    VisualTheme.apply(collection_button)
+
     dialog_dim = ColorRect.new()
     dialog_dim.name = "ModalBackdrop"
     dialog_dim.color = Color(0.05, 0.12, 0.17, 0.76)
@@ -490,6 +559,60 @@ func _build_ui() -> void:
     _close_modal()
     # Só o modal usa o tema clássico; a hub nova tem estilo próprio.
     VisualTheme.apply(dialog_center)
+    # Pacote 3: celebracao de desbloqueio com a festa da dopamina.
+    celebration_dim = ColorRect.new()
+    celebration_dim.name = "UnlockCelebrationDim"
+    celebration_dim.color = Color(0.10, 0.08, 0.02, 0.62)
+    celebration_dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    celebration_dim.mouse_filter = Control.MOUSE_FILTER_STOP
+    celebration_dim.visible = false
+    add_child(celebration_dim)
+    var celebration_center := CenterContainer.new()
+    celebration_center.name = "UnlockCelebrationCenter"
+    celebration_center.set_anchors_and_offsets_preset(
+        Control.PRESET_FULL_RECT)
+    celebration_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    celebration_center.visible = false
+    celebration_center.set_meta("is_celebration", true)
+    add_child(celebration_center)
+    celebration_panel = PanelContainer.new()
+    celebration_panel.name = "UnlockCelebration"
+    celebration_panel.custom_minimum_size = Vector2(520, 0)
+    celebration_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+    var celebration_style := _pill_style(Color(1.0, 0.98, 0.90, 0.98),
+        Color("#ffb703"), 26)
+    celebration_style.border_width_bottom = 7
+    celebration_style.content_margin_left = 30
+    celebration_style.content_margin_right = 30
+    celebration_style.content_margin_top = 24
+    celebration_style.content_margin_bottom = 24
+    celebration_panel.add_theme_stylebox_override("panel",
+        celebration_style)
+    celebration_center.add_child(celebration_panel)
+    var celebration_column := VBoxContainer.new()
+    celebration_column.add_theme_constant_override("separation", 10)
+    celebration_panel.add_child(celebration_column)
+    var celebration_kicker := _hub_label(celebration_column,
+        "★ DESBLOQUEOU! ★", 22, Color("#d98e1d"))
+    celebration_kicker.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    celebration_title = _hub_label(celebration_column, "", 30,
+        Color("#39413a"))
+    celebration_title.name = "CelebrationTitle"
+    celebration_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    celebration_detail = _hub_label(celebration_column, "", 16,
+        Color("#5d6b5a"), false)
+    celebration_detail.name = "CelebrationDetail"
+    celebration_detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    var celebration_ok := _button(celebration_column, "OBA!",
+        _dismiss_celebration, 220)
+    celebration_ok.name = "CelebrationOk"
+    celebration_ok.custom_minimum_size = Vector2(220, 52)
+    celebration_ok.set_meta("arcade_variant", "gold")
+    VisualTheme.apply(celebration_ok)
+    celebration_dim.set_meta("center", celebration_center)
+    hub_juice = Juice.new()
+    hub_juice.name = "HubJuice"
+    add_child(hub_juice)
 
 func _refresh() -> void:
     if wallet_label == null:
@@ -505,6 +628,29 @@ func _refresh() -> void:
         date_text, int(record["best_wave"]), int(record["attempts"])
     ]
     collection_label.text = "BESTIÁRIO %d / 7 TIPOS DESCOBERTOS" % journal.discovery_total()
+    if meta != null and next_unlock_title != null:
+        var next: Dictionary = meta.next_unlock()
+        if next.is_empty():
+            next_unlock_title.text = "Trilha completa! ★"
+            next_unlock_detail.text = "%d/%d desbloqueios conquistados" % [
+                meta.unlocked.size(), MetaRules.UNLOCKS.size()]
+            next_unlock_bar.max_value = 1
+            next_unlock_bar.value = 1
+        else:
+            next_unlock_title.text = "%s %s" % [String(next["icon"]),
+                String(next["name"])]
+            next_unlock_detail.text = "%d/%d · %s" % [
+                int(next["progress"]), int(next["goal"]),
+                MetaRules.requirement_text(next)]
+            next_unlock_bar.max_value = int(next["goal"])
+            next_unlock_bar.value = int(next["progress"])
+    if daily_mutator_label != null:
+        var daily_entry: Dictionary = MetaRules.mutator_by_id(
+            MetaRules.daily_mutator_id(challenge.daily_seed(date_text)))
+        daily_mutator_label.text = "MUTADOR DO DIA: %s %s (+%d%% moedas)" % [
+            String(daily_entry.get("icon", "✦")),
+            String(daily_entry.get("name", "")),
+            int(round(float(daily_entry.get("bonus", 0.0)) * 100.0))]
     if not session.last_error.is_empty():
         feedback_label.text = session.last_error
     elif not challenge.last_error.is_empty():
@@ -564,7 +710,7 @@ func _phase_card(parent: Node, phase: Dictionary) -> void:
     var id := String(phase["id"])
     var card := PanelContainer.new()
     card.name = "Phase_" + id
-    card.custom_minimum_size = Vector2(296, 232)
+    card.custom_minimum_size = Vector2(296, 196)
     card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     card.set_meta("skill_category", "Moedas" if id == "crepusculo" else "Controle")
     parent.add_child(card)
@@ -574,7 +720,7 @@ func _phase_card(parent: Node, phase: Dictionary) -> void:
     var thumb := TextureRect.new()
     thumb.name = "PhaseThumb_" + id
     thumb.texture = PhaseCatalog.texture_for(id)
-    thumb.custom_minimum_size = Vector2(264, 104)
+    thumb.custom_minimum_size = Vector2(264, 72)
     thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
     thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
     thumb.clip_contents = true
@@ -622,6 +768,7 @@ func _show_play_modes() -> void:
     for phase in PhaseCatalog.all():
         _phase_card(phases, phase)
     _refresh_phase_buttons()
+    _build_mutator_picker()
     var choices := HBoxContainer.new()
     choices.name = "ModeCards"
     choices.add_theme_constant_override("separation", 14)
@@ -629,8 +776,11 @@ func _show_play_modes() -> void:
     _mode_card(choices,"✦","MODO NORMAL","Cada partida é diferente.",
         "SEED ALEATÓRIA  ·  10 ONDAS · 2 ATOS",_play,"gold")
     var today: String = challenge.utc_day()
+    var daily_entry: Dictionary = MetaRules.mutator_by_id(
+        MetaRules.daily_mutator_id(challenge.daily_seed(today)))
     _mode_card(choices,"◈","DESAFIO DO DIA","Uma seed por dia para superar seu recorde.",
-        today+"  ·  10 ONDAS  ·  RECORDES LOCAIS",_start_daily,"blue")
+        today+"  ·  MUTADOR: "+String(daily_entry.get("name", "")).to_upper(),
+        _start_daily,"blue")
     for mode_card in choices.get_children():
         (mode_card as PanelContainer).custom_minimum_size.y = 168
     var back := _button(dialog_box,"VOLTAR",_close_modal,165)
@@ -639,6 +789,7 @@ func _show_play_modes() -> void:
 
 func _play() -> void:
     challenge.select_mode("normal")
+    challenge.set_mutators(meta.selected_mutators if meta != null else [])
     if not bool(session.data.get("tutorial_completed", false)):
         _show_tutorial(true)
         return
@@ -648,6 +799,8 @@ func _start_daily() -> void:
     if not challenge.select_mode("daily"):
         feedback_label.text = "Não foi possível identificar o dia atual."
         return
+    challenge.set_mutators([MetaRules.daily_mutator_id(
+        challenge.daily_seed(challenge.active_date))])
     if not bool(session.data.get("tutorial_completed", false)):
         _show_tutorial(true)
         return
@@ -656,6 +809,164 @@ func _start_daily() -> void:
 func _open_game() -> void:
     _close_modal()
     get_tree().change_scene_to_file("res://scenes/c12/game_stage.tscn")
+
+## Pacote 3: seletor de mutadores (0 a 2) no modal de jogar.
+func _build_mutator_picker() -> void:
+    mutator_buttons.clear()
+    var head := _label(dialog_box,
+        "MUTADORES — RISCO E RECOMPENSA (ESCOLHA ATÉ 2)", 17)
+    head.name = "MutatorHead"
+    head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    var grid := GridContainer.new()
+    grid.name = "MutatorGrid"
+    grid.columns = 4
+    grid.add_theme_constant_override("h_separation", 10)
+    grid.add_theme_constant_override("v_separation", 10)
+    dialog_box.add_child(grid)
+    for entry in MetaRules.MUTATORS:
+        var id := String(entry["id"])
+        var unlocked_now := meta != null \
+            and MetaRules.mutator_unlocked(id, meta.unlocked)
+        var caption := "%s %s\n+%d%% moedas" % [String(entry["icon"]),
+            String(entry["name"]),
+            int(round(float(entry["bonus"]) * 100.0))]
+        if not unlocked_now:
+            caption = "🔒 %s\n%s" % [String(entry["name"]),
+                _mutator_requirement(id)]
+        var btn := _button(grid, caption,
+            func(): _toggle_mutator(id), 228)
+        btn.name = "Mutator_" + id
+        btn.custom_minimum_size = Vector2(228, 50)
+        btn.toggle_mode = true
+        btn.disabled = not unlocked_now
+        btn.tooltip_text = String(entry["detail"])
+        mutator_buttons[id] = btn
+    mutator_status_label = _label(dialog_box, "", 14)
+    mutator_status_label.name = "MutatorStatus"
+    mutator_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    _refresh_mutator_picker()
+
+func _mutator_requirement(id: String) -> String:
+    for unlock in MetaRules.UNLOCKS:
+        if String(unlock["kind"]) == "mutador" \
+                and String(unlock["ref"]) == id:
+            return MetaRules.requirement_text(unlock)
+    return "bloqueado"
+
+func _toggle_mutator(id: String) -> void:
+    if meta == null:
+        return
+    if meta.toggle_mutator(id):
+        get_node("/root/KubeAudio").play_sfx("mutator")
+    else:
+        get_node("/root/KubeAudio").play_sfx("error")
+    _refresh_mutator_picker()
+
+func _refresh_mutator_picker() -> void:
+    if meta == null:
+        return
+    for id in mutator_buttons:
+        var btn: Button = mutator_buttons[id]
+        var active: bool = meta.selected_mutators.has(String(id))
+        btn.set_pressed_no_signal(active)
+        btn.set_meta("arcade_variant", "gold" if active else "teal")
+    if mutator_status_label != null:
+        if meta.selected_mutators.is_empty():
+            mutator_status_label.text = \
+                "Sem mutador: partida clássica. O Desafio do Dia tem o mutador dele."
+        else:
+            mutator_status_label.text = "Ativos: %s  ·  +%d%% moedas na run" % [
+                MetaRules.mutator_summary(meta.selected_mutators),
+                int(round(MetaRules.reward_bonus(
+                    meta.selected_mutators) * 100.0))]
+    if dialog_center != null:
+        VisualTheme.apply(dialog_center)
+
+## Pacote 3: tela de colecao da trilha de desbloqueios.
+func _show_collection() -> void:
+    _clear_modal()
+    _set_modal_dimensions(920, 560)
+    var heading := _label(dialog_box, "★  COLEÇÃO DE DESBLOQUEIOS", 25)
+    heading.name = "Title"
+    var owned_count := meta.unlocked.size() if meta != null else 0
+    _label(dialog_box, "%d / %d DESBLOQUEADOS  ·  jogue, vença e use os slimes para avançar na trilha" % [
+        owned_count, MetaRules.UNLOCKS.size()], 15)
+    var gallery := GridContainer.new()
+    gallery.name = "UnlockGallery"
+    gallery.columns = 2
+    gallery.add_theme_constant_override("h_separation", 12)
+    gallery.add_theme_constant_override("v_separation", 12)
+    dialog_box.add_child(gallery)
+    var next_id := ""
+    if meta != null:
+        var next: Dictionary = meta.next_unlock()
+        next_id = String(next.get("id", ""))
+    for entry in MetaRules.UNLOCKS:
+        var id := String(entry["id"])
+        var owned: bool = meta != null and meta.has_unlock(id)
+        var is_next := id == next_id
+        var panel := PanelContainer.new()
+        panel.name = "Unlock_" + id
+        panel.custom_minimum_size = Vector2(410, 104)
+        panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+        panel.set_meta("skill_category",
+            "Moedas" if owned else "Controle")
+        gallery.add_child(panel)
+        var column := VBoxContainer.new()
+        column.add_theme_constant_override("separation", 4)
+        panel.add_child(column)
+        var title := _label(column, "%s %s%s" % [String(entry["icon"]),
+            String(entry["name"]),
+            "  ✓" if owned else ("  ◈ PRÓXIMO" if is_next else "  🔒")], 16)
+        title.name = "Title"
+        _label(column, String(entry["detail"]), 13)
+        var progress := 0
+        if meta != null:
+            progress = MetaRules.progress_of(entry, meta.stats)
+        _label(column, "DESBLOQUEADO" if owned else "%d/%d · %s" % [
+            progress, int(entry["goal"]),
+            MetaRules.requirement_text(entry)], 12)
+    _button(dialog_box, "VOLTAR", _close_modal, 210)
+    _open_modal()
+
+## Pacote 3: celebracao elastica com confete ao desbloquear.
+func _maybe_show_celebration() -> void:
+    if meta == null or celebration_dim == null:
+        return
+    if meta.pending_celebrations.is_empty() or dialog_center.visible:
+        return
+    _celebrating_id = String(meta.pending_celebrations[0])
+    var entry: Dictionary = MetaRules.unlock_by_id(_celebrating_id)
+    if entry.is_empty():
+        meta.dismiss_celebration(_celebrating_id)
+        return
+    celebration_title.text = "%s %s" % [String(entry["icon"]),
+        String(entry["name"])]
+    celebration_detail.text = String(entry["detail"])
+    celebration_dim.visible = true
+    var center := celebration_dim.get_meta("center") as CenterContainer
+    center.visible = true
+    get_node("/root/KubeAudio").play_sfx("unlock")
+    if hub_juice != null:
+        hub_juice.confetti_rain(110)
+        hub_juice.explode(Vector2(640, 150), 60, 4)
+    celebration_panel.pivot_offset = Vector2(260, 110)
+    celebration_panel.scale = Vector2.ONE * 0.55
+    celebration_panel.rotation = -0.04
+    var tween := create_tween().set_parallel(true)
+    tween.tween_property(celebration_panel, "scale", Vector2.ONE, 0.55) \
+        .set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
+    tween.tween_property(celebration_panel, "rotation", 0.0, 0.45) \
+        .set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+func _dismiss_celebration() -> void:
+    if meta != null and not _celebrating_id.is_empty():
+        meta.dismiss_celebration(_celebrating_id)
+    _celebrating_id = ""
+    celebration_dim.visible = false
+    (celebration_dim.get_meta("center") as CenterContainer).visible = false
+    _refresh()
+    _maybe_show_celebration()
 
 func _show_tutorial(start_after: bool) -> void:
     _clear_modal()
