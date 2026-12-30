@@ -24,7 +24,8 @@ const DEFAULT_SETTINGS := {
     "music_volume": 0.80,
     "effects_volume": 0.85,
     "reduced_particles": false,
-    "screen_shake": false
+    "screen_shake": false,
+    "slime_colors": [0, 1, 2]
 }
 var store: Store
 var data: Dictionary = {}
@@ -89,6 +90,14 @@ func _sanitize(raw: Dictionary) -> Dictionary:
     for key in ["reduced_particles", "screen_shake"]:
         var flag: Variant = settings.get(key, DEFAULT_SETTINGS[key])
         normalized["settings"][key] = flag if flag is bool else DEFAULT_SETTINGS[key]
+    var slime_colors: Variant = settings.get("slime_colors", [0, 1, 2])
+    if slime_colors is Array:
+        var colors: Array = []
+        for n in range(3):
+            var raw_color: Variant = slime_colors[n] if n < slime_colors.size() else n
+            colors.append(clampi(int(raw_color), 0, 5)
+                if (raw_color is int or raw_color is float) else n)
+        normalized["settings"]["slime_colors"] = colors
     normalized["tutorial_completed"] = raw.get("tutorial_completed", false) == true
     normalized["run_number"] = _safe_int(raw.get("run_number"), 0, MAX_COINS, 0)
     var paid: Variant = raw.get("paid_ids", [])
@@ -197,6 +206,16 @@ func set_setting(id: String, value: Variant) -> bool:
         if not (value is float or value is int):
             return false
         normalized = clampf(float(value), 0.0, 1.0)
+    elif id == "slime_colors":
+        if not (value is Array):
+            return false
+        var colors: Array = []
+        for n in range(3):
+            var raw_color: Variant = value[n] if n < value.size() else n
+            if not (raw_color is int or raw_color is float):
+                return false
+            colors.append(clampi(int(raw_color), 0, 5))
+        normalized = colors
     elif not (value is bool):
         return false
     var next_data := data.duplicate(true)

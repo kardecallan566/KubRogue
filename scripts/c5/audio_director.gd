@@ -43,6 +43,8 @@ const SFX_KINDS := [
     # Pacote 1 mechanics + cards.
     "fugitive_lock", "shield_crack", "shield_break", "weak_point", "split",
     "event", "freeze", "bomb", "mirror", "magnet",
+    # Pacote Ajudantes: sons dos slimes (engolir, pronto, contratar, sono).
+    "slime_gulp", "slime_ready", "slime_hire", "slime_sleep",
 ]
 
 var music_player: AudioStreamPlayer
@@ -937,7 +939,8 @@ func _render_crepusculo() -> PackedFloat32Array:
 func _synthesize_effect(kind: String) -> AudioStreamWAV:
     match kind:
         "fugitive_lock", "shield_crack", "shield_break", "weak_point", "split", \
-        "event", "freeze", "bomb", "mirror", "magnet":
+        "event", "freeze", "bomb", "mirror", "magnet", \
+        "slime_gulp", "slime_ready", "slime_hire", "slime_sleep":
             return _synthesize_new_effect(kind)
     var duration := 0.34 if kind == "victory" else (0.45 if kind == "level" else 0.19)
     var count := int(RATE * duration)
@@ -982,6 +985,10 @@ func _synthesize_new_effect(kind: String) -> AudioStreamWAV:
         "bomb": duration = 0.65
         "mirror": duration = 0.48
         "magnet": duration = 0.42
+        "slime_gulp": duration = 0.36
+        "slime_ready": duration = 0.46
+        "slime_hire": duration = 0.52
+        "slime_sleep": duration = 0.58
     var count := int(RATE * duration)
     var buffer := PackedFloat32Array()
     buffer.resize(count)
@@ -1064,6 +1071,39 @@ func _synthesize_new_effect(kind: String) -> AudioStreamWAV:
                 value = (sin(phase) + 0.35 * sin(phase * 2.0)
                     + 0.15 * sin(phase * 4.16)) * attack \
                     * (0.55 + 0.45 * sin(TAU * 6.0 * t - PI * 0.5)) * pow(1.0 - p, 0.7)
+            "slime_gulp":
+                # Glup fofo de engolir: dois pulsos gelatinosos caindo.
+                var bark_t := t if p < 0.48 else t - duration * 0.52
+                var bark_gate := 1.0 if (p < 0.40 or p > 0.52) else 0.0
+                var bark_freq := 720.0 - 260.0 * clampf(bark_t / 0.12, 0.0, 1.0)
+                phase += TAU * bark_freq / float(RATE)
+                value = (sin(phase) + 0.35 * sin(phase * 2.0)
+                    + 0.18 * sin(phase * 3.1)) * bark_gate * attack \
+                    * exp(-16.0 * maxf(bark_t, 0.0)) \
+                    + bright_noise * 0.22 * exp(-60.0 * maxf(bark_t, 0.0)) * bark_gate
+            "slime_ready":
+                # Sino brilhante de kubo montado: tres blips subindo.
+                var bubble := int(p * 3.0)
+                var bubble_t := t - float(bubble) * duration / 3.0
+                var bubble_freq := (520.0 + 190.0 * float(bubble)) \
+                    * (1.0 + 0.55 * clampf(bubble_t / 0.09, 0.0, 1.0))
+                phase += TAU * bubble_freq / float(RATE)
+                value = sin(phase) * attack * exp(-20.0 * maxf(bubble_t, 0.0)) \
+                    + bright_noise * 0.05 * exp(-30.0 * maxf(bubble_t, 0.0))
+            "slime_hire":
+                # Arpejo de boas-vindas (C5 E5 G5 C6) com brilho.
+                var notes := [523.25, 659.25, 783.99, 1046.5]
+                var note_index := mini(3, int(p * 4.0))
+                var note_t := t - float(note_index) * duration / 4.0
+                phase += TAU * float(notes[note_index]) / float(RATE)
+                value = (sin(phase) + 0.25 * sin(phase * 2.0)) * attack \
+                    * exp(-7.0 * maxf(note_t, 0.0))
+            "slime_sleep":
+                # Bocejo descendente sonolento com respiro de ruido.
+                var yawn_freq := 620.0 * pow(0.52, p)
+                phase += TAU * yawn_freq / float(RATE)
+                value = (sin(phase) + 0.14 * sin(phase * 2.0)) \
+                    * sin(PI * p) * 0.85 + noise * 0.05 * sin(PI * p)
         buffer[i] = value
     var peak := 0.0
     for value in buffer:
