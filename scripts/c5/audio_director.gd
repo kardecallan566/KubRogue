@@ -32,6 +32,11 @@ const THEME_DEFS := {
     "oficina": {"bpm": 112.0, "bars": 8, "canonical": "oficina"},
     "crepusculo": {"bpm": 84.0, "bars": 8, "canonical": "crepusculo"},
 }
+## Pacote Dopamina: pop pentatonico, explosao por faixa de valor e
+## tilintar de moeda vivem em caches proprios (o dicionario effects
+## continua com os 20 SFX classicos). Sintese preguicosa com cache:
+## cada tom e gerado uma vez, na primeira vez que o combo o alcanca.
+const DopamineRules = preload("res://scripts/dopamina/dopamine_rules.gd")
 const SFX_KINDS := [
     "tap", "turn", "solved", "coins", "spawn", "level", "wave", "elite",
     "error", "victory",
@@ -62,6 +67,9 @@ var _fade_to: AudioStreamPlayer
 var _fade_t := -1.0
 var _music_volume := 0.8
 var _effects_volume := 0.85
+var _pop_cache: Dictionary = {}
+var _coin_cache: Dictionary = {}
+var _explosion_cache: Dictionary = {}
 var _prewarm_queue: Array[String] = []
 var _prewarm_task := -1
 var _prewarm_result: Dictionary = {}
@@ -365,7 +373,14 @@ func _apply_volumes() -> void:
         # Actual SFX mute is gain -80 dB plus play_sfx() skipping new events.
 
 func play_sfx(kind: String) -> void:
-    if not effects.has(kind) or voices.is_empty() or muted_for_test:
+    if not effects.has(kind):
+        return
+    _play_stream(effects[kind])
+
+## Volume das configuracoes manda em tudo: mudo de efeitos cala
+## tambem pop/explosao/tilintar, e o ganho das vozes e o mesmo.
+func _play_stream(stream: AudioStreamWAV) -> void:
+    if stream == null or voices.is_empty() or muted_for_test:
         return
     var progress := get_node_or_null("/root/KubeSession")
     if progress != null and not progress.data.is_empty():
@@ -374,8 +389,114 @@ func play_sfx(kind: String) -> void:
     var voice := voices[voice_index]
     voice_index = (voice_index + 1) % voices.size()
     voice.stop()
-    voice.stream = effects[kind]
+    voice.stream = stream
     voice.play()
+
+## Pop de resolucao: o tom sobe a escala pentatonica com o combo
+## (DopamineRules.pop_midi), entao encadear cubos vira melodia.
+func play_pop(combo: int, value: int = 10) -> void:
+    _play_stream(pop_stream(combo, value))
+
+func pop_stream(combo: int, value: int = 10) -> AudioStreamWAV:
+    var midi := DopamineRules.pop_midi(combo)
+    var tier := DopamineRules.tier_for_value(value)
+    var key := "%d|%d" % [midi, tier]
+    if not _pop_cache.has(key):
+        _pop_cache[key] = _synthesize_pop(midi, tier)
+    return _pop_cache[key]
+
+## Explosao maior para cubo caro: tier 0 e um estalo curto, tier 3
+## (elite/mestre/tita) e um boom com rumble.
+func play_explosion(value: int) -> void:
+    _play_stream(explosion_stream(value))
+
+func explosion_stream(value: int) -> AudioStreamWAV:
+    var tier := DopamineRules.tier_for_value(value)
+    if not _explosion_cache.has(tier):
+        _explosion_cache[tier] = _synthesize_explosion(tier)
+    return _explosion_cache[tier]
+
+## Tilintar de cada moeda chegando na pilula, subindo com o indice.
+func play_coin_tink(index: int) -> void:
+    _play_stream(coin_stream(index))
+
+func coin_stream(index: int) -> AudioStreamWAV:
+    var midi := DopamineRules.coin_midi(index)
+    if not _coin_cache.has(midi):
+        _coin_cache[midi] = _synthesize_coin(midi)
+    return _coin_cache[midi]
+
+func _synthesize_pop(midi: int, tier: int) -> AudioStreamWAV:
+    var duration := 0.20 + float(tier) * 0.035
+    var count := int(RATE * duration)
+    var buffer := PackedFloat32Array()
+    buffer.resize(count)
+    var freq := _midi(midi)
+    var phase := 0.0
+    var state := (midi * 7919 + tier * 104729) & 0x7fffffff
+    var previous_noise := 0.0
+    for i in count:
+        var t := float(i) / float(RATE)
+        var p := float(i) / float(count)
+        # Bend de pitch para cima: o "pop" classico de casual game.
+        phase += TAU * freq * (0.72 + 0.55 * p) / float(RATE)
+        state = (state * 1103515245 + 12345) & 0x7fffffff
+        var noise := float(state & 32767) / 16384.0 - 1.0
+        var click := (noise - previous_noise) * exp(-190.0 * t)
+        previous_noise = noise
+        buffer[i] = (sin(phase) + 0.32 * sin(phase * 2.0)
+            + 0.10 * sin(phase * 3.0)) * minf(1.0, t / 0.004) \
+            * pow(1.0 - p, 1.6) + click * 0.35
+    return _encode_peak(buffer, 0.52)
+
+func _synthesize_explosion(tier: int) -> AudioStreamWAV:
+    var duration := 0.30 + float(tier) * 0.16
+    var count := int(RATE * duration)
+    var buffer := PackedFloat32Array()
+    buffer.resize(count)
+    var state := (tier * 31 + 7) * 2654435761 & 0x7fffffff
+    var rumble := 0.0
+    var phase := 0.0
+    for i in count:
+        var t := float(i) / float(RATE)
+        var p := float(i) / float(count)
+        state = (state * 1103515245 + 12345) & 0x7fffffff
+        var noise := float(state & 32767) / 16384.0 - 1.0
+        # Ruido filtrado por integracao = rumble grave da explosao.
+        rumble += (noise - rumble) * (0.16 - float(tier) * 0.025)
+        var boom_freq := 42.0 + (150.0 + float(tier) * 40.0) * exp(-13.0 * t)
+        phase += TAU * boom_freq / float(RATE)
+        buffer[i] = sin(phase) * exp(-5.0 * t) * (0.55 + float(tier) * 0.16) \
+            + rumble * 2.4 * exp(-7.5 * t) \
+            + noise * 0.30 * exp(-46.0 * t) \
+            + sin(TAU * (660.0 + float(tier) * 220.0) * t) * 0.12 \
+                * exp(-16.0 * t) * (1.0 - p)
+    return _encode_peak(buffer, 0.58 + float(tier) * 0.07)
+
+func _synthesize_coin(midi: int) -> AudioStreamWAV:
+    var duration := 0.20
+    var count := int(RATE * duration)
+    var buffer := PackedFloat32Array()
+    buffer.resize(count)
+    var freq := _midi(midi)
+    for i in count:
+        var t := float(i) / float(RATE)
+        buffer[i] = (sin(TAU * freq * t) + 0.42 * sin(TAU * freq * 2.76 * t)
+            + 0.16 * sin(TAU * freq * 5.4 * t)) \
+            * minf(1.0, t / 0.003) * exp(-17.0 * t)
+    return _encode_peak(buffer, 0.34)
+
+## Normaliza pelo pico e codifica 16-bit, como os SFX do Pacote 1.
+func _encode_peak(buffer: PackedFloat32Array, ceiling: float) -> AudioStreamWAV:
+    var peak := 0.0
+    for value in buffer:
+        peak = maxf(peak, absf(value))
+    var gain := ceiling / maxf(peak, 0.00001)
+    var pcm := PackedByteArray()
+    pcm.resize(buffer.size() * 2)
+    for i in buffer.size():
+        pcm.encode_s16(i * 2, int(clampf(buffer[i] * gain, -0.91, 0.91) * 32767.0))
+    return _wav(pcm)
 
 # ------------------------------------------------------------ WAV primitives
 
