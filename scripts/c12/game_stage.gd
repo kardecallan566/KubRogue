@@ -25,15 +25,31 @@ const CubeVisual = preload("res://scripts/visual/cube_2x2.gd")
 const LargeCubeVisual = preload("res://scripts/visual/cube_nxn.gd")
 const HandCursor = preload("res://scripts/c5/hand_cursor_sprite.gd")
 const Mechanics = preload("res://scripts/pacote1/active_mechanics.gd")
+## Pacote Dopamina: festa visual/sonora (explosao, moedas, fogo).
+const Juice = preload("res://scripts/dopamina/juice_layer.gd")
+const DopamineRules = preload("res://scripts/dopamina/dopamine_rules.gd")
 const ACTION_INTERVAL := 0.34
 const ROTATION_DURATION := 0.26
 const TARGET_RADIUS := 0.95
 const MAX_CUBES := 4
 
 var effects: Control
+var juice: Juice
 var camera_home := Vector3.ZERO
+var camera_size_home := 8.3
 var shake_timer := 0.0
 var shake_duration := 0.24
+var shake_strength := 1.0
+## Hit-stop micro da resolucao: congela relogio da onda, Fever e
+## mecanicas pelo mesmo tempo (22-87 ms), entao nao rouba tempo do
+## jogador — e freeze de tela, nao de regra. Ver DopamineRules.
+var hit_stop_timer := 0.0
+var coins_panel: PanelContainer
+var result_dim: ColorRect
+var displayed_coins := -1.0 # contador animado da pilula de moedas
+var coin_pulse := 0.0
+var _urgent_styled := false
+var _zoom_tween: Tween
 var director: WaveRules
 var progress: ProgressScript
 var challenge: ChallengeScript
@@ -195,13 +211,39 @@ func _ready() -> void:
 func _sound(kind: String) -> void:
     get_node("/root/KubeAudio").play_sfx(kind)
 
+func _screen_pos(world: Vector3) -> Vector2:
+    return camera.unproject_position(world) if camera != null else Vector2(640, 360)
+
+func _coin_pill_center() -> Vector2:
+    if bank_label != null:
+        return bank_label.get_global_rect().get_center()
+    return Vector2(560, 36)
+
+## Moeda chegou na pilula: tilintar subindo + pilula pulando.
+func _on_coin_arrived(index: int, _total: int) -> void:
+    get_node("/root/KubeAudio").play_coin_tink(index)
+    coin_pulse = 1.0
+
+func _on_card_arrived() -> void:
+    coin_pulse = maxf(coin_pulse, 0.7)
+    if skills_panel != null and skills_panel.visible:
+        skills_panel.pivot_offset = skills_panel.size * 0.5
+        var tween := create_tween()
+        tween.tween_property(skills_panel, "scale", Vector2.ONE * 1.12, 0.09)
+        tween.tween_property(skills_panel, "scale", Vector2.ONE, 0.22) \
+            .set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
 func _spark(world: Vector3, kind: String, caption: String = "") -> void:
     if camera != null and effects != null:
         effects.burst(camera.unproject_position(world), kind, caption)
 
-func _shake() -> void:
+func _shake(strength: float = 1.0) -> void:
     if bool(progress.data["settings"].get("screen_shake", false)):
         shake_timer = shake_duration
+        shake_strength = strength
+
+func _shake_enabled() -> bool:
+    return bool(progress.data["settings"].get("screen_shake", false))
 
 func _reduced_particles() -> bool:
     return effects != null and effects.reduced()
@@ -217,10 +259,14 @@ func _show_banner(title: String, detail: String = "", seconds: float = 2.4) -> v
     banner_panel.pivot_offset = Vector2(255, 36)
     if banner_tween != null and banner_tween.is_valid():
         banner_tween.kill()
-    banner_panel.scale = Vector2(0.72, 0.72)
-    banner_tween = create_tween()
-    banner_tween.tween_property(banner_panel, "scale", Vector2.ONE, 0.38) \
+    banner_panel.scale = Vector2(0.58, 0.58)
+    banner_panel.rotation = -0.035
+    banner_tween = create_tween().set_parallel(true)
+    banner_tween.tween_property(banner_panel, "scale", Vector2.ONE, 0.46) \
+        .set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
+    banner_tween.tween_property(banner_panel, "rotation", 0.0, 0.46) \
         .set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+    banner_tween.chain()
     banner_tween.tween_interval(seconds)
     banner_tween.tween_property(banner_panel, "modulate:a", 0.0, 0.45)
     banner_tween.tween_callback(func() -> void: banner_panel.visible = false)
@@ -291,30 +337,21 @@ func _collect_weak_point() -> void:
     weak_timer = 0.0
     if _credit_bonus(Mechanics.WEAK_POINT_COINS, 6000):
         _sound("weak_point")
-        _spark(root.position + Vector3(0, 1.2, 0), "coins",
-            "PONTO FRACO +%d" % Mechanics.WEAK_POINT_COINS)
+        _spark(root.position + Vector3(0, 1.2, 0), "coins")
+        if juice != null:
+            juice.floating_text(_screen_pos(root.position + Vector3(0, 1.2, 0)),
+                "+%d" % Mechanics.WEAK_POINT_COINS, 58)
         message_label.text = "Ponto fraco atingido! +%d moedas." % Mechanics.WEAK_POINT_COINS
-        _fly_coins(root.position)
+        _fly_coins(root.position, DopamineRules.scaled_count(6, _reduced_particles(), 2))
     _update_hud()
 
-func _fly_coins(world: Vector3) -> void:
-    if _reduced_particles() or camera == null or bank_label == null:
+## Moedas em arco ate a pilula (juice): cada chegada tilinta e faz
+## a pilula pular; o contador persegue o saldo salvo animado.
+func _fly_coins(world: Vector3, count: int = 6) -> void:
+    if juice == null or camera == null:
         return
-    var start := camera.unproject_position(world + Vector3(0, 0.8, 0))
-    var target := bank_label.get_global_rect().get_center()
-    for n in range(5):
-        var coin := Label.new()
-        coin.text = "✦"
-        coin.add_theme_font_size_override("font_size", 20)
-        coin.add_theme_color_override("font_color", Color("#f4b63f"))
-        coin.mouse_filter = Control.MOUSE_FILTER_IGNORE
-        coin.position = start + Vector2(randf_range(-26, 26), randf_range(-14, 14))
-        effects.add_child(coin)
-        var tween := create_tween().set_parallel(true)
-        tween.tween_property(coin, "position", target, 0.62 + 0.07 * n) \
-            .set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-        tween.tween_property(coin, "modulate:a", 0.25, 0.62 + 0.07 * n)
-        tween.chain().tween_callback(coin.queue_free)
+    juice.fly_coins(_screen_pos(world + Vector3(0, 0.8, 0)),
+        _coin_pill_center(), count)
 
 ## Moeda coletavel (+5). Sem origem: posicao aleatoria (evento Chuva).
 ## Com origem: nasce ao redor do cubo resolvido (carta Chuva de moedas).
@@ -395,7 +432,7 @@ func _tick_mechanics(delta: float, ground: Variant) -> void:
                 item["home"] = next
                 root.rotation.y = sin(animation_clock * 9.0 + float(id)) * 0.16
                 item["trail_clock"] = float(item.get("trail_clock", 0.0)) + delta
-                if float(item["trail_clock"]) >= 0.09 and not _reduced_particles():
+                if float(item["trail_clock"]) >= 0.055 and not _reduced_particles():
                     item["trail_clock"] = 0.0
                     _spawn_trail_ghost(root.position)
             else:
@@ -434,16 +471,16 @@ func _tick_mechanics(delta: float, ground: Variant) -> void:
         var ghost: Dictionary = trail_ghosts[i]
         ghost["age"] = float(ghost["age"]) + delta
         var node: MeshInstance3D = ghost["node"]
-        if float(ghost["age"]) >= 0.70 or not is_instance_valid(node):
+        if float(ghost["age"]) >= 0.85 or not is_instance_valid(node):
             if is_instance_valid(node):
                 node.queue_free()
             trail_ghosts.remove_at(i)
         else:
-            var fade := 1.0 - float(ghost["age"]) / 0.70
+            var fade := 1.0 - float(ghost["age"]) / 0.85
             node.scale = Vector3.ONE * (0.55 + 0.3 * (1.0 - fade))
             var mat := node.material_override as StandardMaterial3D
             if mat != null:
-                mat.albedo_color.a = 0.48 * fade
+                mat.albedo_color.a = 0.58 * fade
     # Eventos de onda.
     if current_event == "ventania":
         gust_clock += delta
@@ -525,6 +562,12 @@ func _tick_mechanics(delta: float, ground: Variant) -> void:
                     % Mechanics.WEAK_POINT_COINS)
 
 func _spawn_trail_ghost(at: Vector3) -> void:
+    if trail_ghosts.size() >= 30:
+        var oldest: Dictionary = trail_ghosts.pop_front()
+        if is_instance_valid(oldest["node"]):
+            (oldest["node"] as Node).queue_free()
+    if juice != null:
+        juice.trail_spark(_screen_pos(at + Vector3(0, 0.7, 0)))
     var ghost := MeshInstance3D.new()
     var mesh := SphereMesh.new()
     mesh.radius = 0.70
@@ -533,7 +576,7 @@ func _spawn_trail_ghost(at: Vector3) -> void:
     var material := StandardMaterial3D.new()
     material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
     material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-    material.albedo_color = Color(1.0, 0.80, 0.25, 0.48)
+    material.albedo_color = Color(1.0, 0.78, 0.18, 0.58)
     ghost.material_override = material
     ghost.position = at + Vector3(0, 0.62, 0)
     ghost.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -547,6 +590,9 @@ func _refresh_shield_visual(item: Dictionary) -> void:
     var dome: MeshInstance3D = item.get("shield_node")
     if dome != null and is_instance_valid(dome):
         dome.visible = not shield.broken
+    var rim: MeshInstance3D = item.get("shield_rim")
+    if rim != null and is_instance_valid(rim):
+        rim.visible = not shield.broken
         var mat := dome.material_override as StandardMaterial3D
         if mat != null:
             mat.albedo_color.a = 0.36 - 0.06 * shield.cracks
@@ -555,6 +601,12 @@ func _refresh_shield_visual(item: Dictionary) -> void:
         var crack: MeshInstance3D = cracks[i]
         if is_instance_valid(crack):
             crack.visible = not shield.broken and i < shield.cracks
+    # Pips do escudo: 3 esferas acesas = cliques que faltam.
+    var pips: Array = item.get("shield_pips", [])
+    for i in range(pips.size()):
+        var pip: MeshInstance3D = pips[i]
+        if is_instance_valid(pip):
+            pip.visible = not shield.broken and i >= shield.cracks
 
 func _needs_click_action(id: int) -> bool:
     if not actors.has(id):
@@ -713,6 +765,7 @@ func _build_hud() -> void:
     fever_bar.max_value = 4
 
     var coins_box := _pill(hud_panel, 168)
+    coins_panel = coins_box.get_parent() as PanelContainer
     bank_label = _add_label(coins_box, "✦ 0 MOEDAS", 16)
     bank_label.name = "Counter"
     coins_sub_label = _add_label(coins_box, "0 livres p/ oficina", 12)
@@ -874,6 +927,7 @@ func _build_hud() -> void:
     add_child(exit_dialog)
 
     var dim := ColorRect.new()
+    result_dim = dim
     dim.name = "ResultDim"
     dim.color = Color(0.08, 0.14, 0.16, 0.55)
     dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -982,6 +1036,14 @@ func _build_hud() -> void:
     effects.name = "GameFeelOverlay"
     overlay.add_child(effects)
     VisualTheme.apply(overlay)
+    # Pacote Dopamina por cima de tudo (sem capturar clique): a
+    # explosao, as moedas e o fogo do Fever sao a camada da festa.
+    # Depois do VisualTheme para o tema nao repintar os textos dela.
+    juice = Juice.new()
+    juice.name = "DopamineJuice"
+    overlay.add_child(juice)
+    juice.coin_arrived.connect(_on_coin_arrived)
+    juice.card_arrived.connect(_on_card_arrived)
     _apply_hud_styles()
     _style_fever_panel(false)
     get_viewport().size_changed.connect(_layout_cards)
@@ -1409,6 +1471,12 @@ func _show_cards() -> void:
     _layout_cards()
     card_overlay.visible = true
     card_center.visible = true
+    if card_panel.size.x > 0.0 and not _reduced_particles():
+        card_panel.pivot_offset = card_panel.size * 0.5
+        card_panel.scale = Vector2.ONE * 0.82
+        var entrance := create_tween()
+        entrance.tween_property(card_panel, "scale", Vector2.ONE, 0.42) \
+            .set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
     if not card_widgets.is_empty():
         card_widgets[0].set_selected_focus()
     if is_instance_valid(hand):
@@ -1434,9 +1502,23 @@ func _choose_card(index: int) -> void:
     if not offers_open or index < 0 or index >= build.current_offer.size():
         return
     var chosen_id: String = build.current_offer[index]
+    var card_from := Vector2(640, 360)
+    var card_color := Color("#2f9e7e")
+    if index < card_widgets.size():
+        var widget = card_widgets[index]
+        card_from = widget.get_global_rect().get_center()
+        card_color = Color("#e8a81c") if widget.category in ["Moedas", "Combo"] \
+            else (Color("#3a7bd5") if widget.category in ["Controle", "Tempo"]
+            else Color("#2f9e7e"))
     if not build.select_card(chosen_id):
         return
     _sound("tap")
+    if juice != null:
+        var view := get_viewport().get_visible_rect().size
+        var card_to := skills_panel.get_global_rect().get_center() \
+            if skills_panel != null and skills_panel.visible \
+            else Vector2(96, view.y - 52)
+        juice.fly_card(card_from, card_to, card_color, "◆")
     if chosen_id == "espelho_magico":
         _sound("mirror")
         message_label.text = "🪞 Espelho mágico: %d carga(s) — o próximo cubo resolvido paga o dobro!" \
@@ -1603,8 +1685,18 @@ func restart_run() -> void:
     _clear_actors()
     if effects != null:
         effects.pulses.clear()
+    if juice != null:
+        juice.clear_all()
     shake_timer = 0.0
+    hit_stop_timer = 0.0
+    coin_pulse = 0.0
+    if _zoom_tween != null and _zoom_tween.is_valid():
+        _zoom_tween.kill()
     camera.position = camera_home
+    camera.size = camera_size_home
+    displayed_coins = float(progress.balance()) if progress != null else -1.0
+    if result_dim != null:
+        result_dim.color = Color(0.08, 0.14, 0.16, 0.55)
     # Recreate the director so temporary Golden Route substitutions cannot
     # leak into the next run; then seed the build AFTER the C3 constructor.
     director = WaveRules.new(build)
@@ -1736,38 +1828,46 @@ func _spawn_actor(ticket: Dictionary, p: Vector2, opts: Dictionary = {}) -> void
         cube.scramble_now(depth + 1, run_seed + 9000 + id * 97 + attempts)
         attempts += 1
     if kind == "reinforced":
-        var dark := StandardMaterial3D.new()
-        dark.albedo_color = Color("#404168")
-        dark.roughness = 0.44
+        var dark := CubeBase.gloss_material(Color("#2c2c52"), 0.8, 0.5, 0.28)
         for body in cube.body_nodes:
             body.material_override = dark
     var shadow := MeshInstance3D.new()
     shadow.name = "ContactShadow"
-    var shadow_mesh := SphereMesh.new()
-    shadow_mesh.radius = 0.78 if kind == "elite" else 0.62
-    shadow_mesh.height = 0.05
-    shadow.mesh = shadow_mesh
+    var shadow_quad := QuadMesh.new()
+    var shadow_size := 2.15 if kind in ["elite", "master4", "master5"] else 1.75
+    if bool(opts.get("giant", false)):
+        shadow_size *= 1.35
+    shadow_quad.size = Vector2(shadow_size, shadow_size * 0.82)
+    shadow.mesh = shadow_quad
     var shadow_material := StandardMaterial3D.new()
     shadow_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
     shadow_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-    shadow_material.albedo_color = Color(0.05, 0.10, 0.05, 0.30)
+    shadow_material.albedo_texture = _contact_shadow_texture()
+    shadow_material.albedo_color = Color(0.03, 0.07, 0.04, 0.66)
     shadow.material_override = shadow_material
-    shadow.position = Vector3(0.10, 0.02, 0.10)
+    shadow.rotation_degrees = Vector3(-90, 0, 0)
+    shadow.position = Vector3(0.14, 0.02, 0.14)
     shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
     root.add_child(shadow)
     var ring := MeshInstance3D.new()
     ring.name = "TargetRing"
     var mesh := TorusMesh.new()
-    mesh.inner_radius = 0.92 if kind == "elite" else 0.68
-    mesh.outer_radius = 1.02 if kind == "elite" else 0.76
+    mesh.inner_radius = 0.90 if kind in ["elite", "master4", "master5"] else 0.66
+    mesh.outer_radius = mesh.inner_radius + 0.13
+    mesh.rings = 40
+    mesh.ring_segments = 10
     ring.mesh = mesh
     var material := StandardMaterial3D.new()
     material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
     material.albedo_color = Color("#e8b5ff") if kind == "elite" else (
         Color("#ffd23f") if kind == "golden" else (
         Color("#b79cff") if kind == "armored" else (
-        Color("#f4d36f") if kind == "reinforced" else Color("#e9fff0"))))
+        Color("#f4d36f") if kind == "reinforced" else Color("#ffffff"))))
+    material.emission_enabled = true
+    material.emission = material.albedo_color
+    material.emission_energy_multiplier = 0.75
     ring.material_override = material
+    ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
     ring.position = Vector3(0, 0.055, 0)
     ring.visible = false
     root.add_child(ring)
@@ -1779,7 +1879,10 @@ func _spawn_actor(ticket: Dictionary, p: Vector2, opts: Dictionary = {}) -> void
         "locked_until": 0.0, "trail_clock": 0.0,
         "giant": bool(opts.get("giant", false)),
         "child": bool(opts.get("child", false)),
-        "boss": bool(ticket.get("boss", false))
+        "boss": bool(ticket.get("boss", false)),
+        # Pacote Dopamina: vida do cubo (respira/hover/squash).
+        "base_scale": scale_size, "base_y": cube.position.y,
+        "hover": 0.0, "squash_age": 99.0,
     }
     if Mechanics.shield_active(kind, director.wave_index):
         var shield := Mechanics.Shield.new()
@@ -1792,15 +1895,49 @@ func _spawn_actor(ticket: Dictionary, p: Vector2, opts: Dictionary = {}) -> void
         var dome_material := StandardMaterial3D.new()
         dome_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
         dome_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-        dome_material.albedo_color = Color(0.62, 0.50, 1.0, 0.36)
+        dome_material.albedo_color = Color(0.62, 0.50, 1.0, 0.30)
         dome_material.emission_enabled = true
         dome_material.emission = Color("#8f6bff")
-        dome_material.emission_energy_multiplier = 0.55
+        dome_material.emission_energy_multiplier = 0.8
         dome.material_override = dome_material
         dome.position = Vector3(0, cube.position.y, 0)
         dome.scale = Vector3(1.0, 0.82, 1.0)
         dome.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
         root.add_child(dome)
+        # Aro do escudo + 3 pips acesos = cliques que faltam.
+        var shield_rim := MeshInstance3D.new()
+        shield_rim.name = "ShieldRim"
+        var rim_mesh := TorusMesh.new()
+        rim_mesh.inner_radius = 0.94
+        rim_mesh.outer_radius = 1.04
+        rim_mesh.rings = 40
+        rim_mesh.ring_segments = 8
+        shield_rim.mesh = rim_mesh
+        var rim_material := StandardMaterial3D.new()
+        rim_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+        rim_material.albedo_color = Color("#cdb8ff")
+        rim_material.emission_enabled = true
+        rim_material.emission = Color("#8f6bff")
+        rim_material.emission_energy_multiplier = 0.9
+        shield_rim.material_override = rim_material
+        shield_rim.position = Vector3(0, 0.10, 0)
+        shield_rim.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+        root.add_child(shield_rim)
+        actor_data["shield_rim"] = shield_rim
+        var shield_pips: Array = []
+        for n in range(Mechanics.SHIELD_CLICKS):
+            var pip := MeshInstance3D.new()
+            pip.name = "ShieldPip%d" % n
+            var pip_mesh := SphereMesh.new()
+            pip_mesh.radius = 0.11
+            pip_mesh.height = 0.22
+            pip.mesh = pip_mesh
+            pip.material_override = rim_material
+            pip.position = Vector3(-0.34 + 0.34 * n, cube.position.y + 1.28, -0.42)
+            pip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+            root.add_child(pip)
+            shield_pips.append(pip)
+        actor_data["shield_pips"] = shield_pips
         var crack_nodes: Array = []
         for n in range(Mechanics.SHIELD_CLICKS):
             var crack := MeshInstance3D.new()
@@ -1827,9 +1964,7 @@ func _spawn_actor(ticket: Dictionary, p: Vector2, opts: Dictionary = {}) -> void
         bounce.tween_property(root, "scale", Vector3.ONE, 0.48) \
             .set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
     if bool(ticket.get("boss", false)):
-        _shake()
-        _show_banner("⚔ " + ("TITÃ 5×5 CHEGOU!" if kind == "master5" else "ELITE 3×3 CHEGOU!"),
-            "Chefe obrigatório: resolva antes do tempo acabar.", 2.0)
+        _boss_entrance(kind)
     if Mechanics.fugitive_active(kind, director.wave_index):
         _hint("fugitivo", "Dourado fugitivo! Clique nele para travar por 4s e resolver.")
     if Mechanics.shield_active(kind, director.wave_index):
@@ -1856,6 +1991,45 @@ func _spawn_actor(ticket: Dictionary, p: Vector2, opts: Dictionary = {}) -> void
         "elite" if kind in ["elite", "armored", "master4", "master5"] else ("coins" if kind == "golden" else "turn"),
         spawn_title)
     _update_hud()
+
+## Textura radial da sombra de contato, gerada uma vez e reusada.
+static var _shadow_texture: GradientTexture2D
+static func _contact_shadow_texture() -> GradientTexture2D:
+    if _shadow_texture != null:
+        return _shadow_texture
+    var gradient := Gradient.new()
+    gradient.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
+    gradient.colors = PackedColorArray([
+        Color(1, 1, 1, 1.0), Color(1, 1, 1, 0.55), Color(1, 1, 1, 0.0)])
+    var texture := GradientTexture2D.new()
+    texture.gradient = gradient
+    texture.fill = GradientTexture2D.FILL_RADIAL
+    texture.fill_from = Vector2(0.5, 0.5)
+    texture.fill_to = Vector2(1.0, 0.5)
+    texture.width = 128
+    texture.height = 128
+    _shadow_texture = texture
+    return texture
+
+## Entrada do chefe/mini-chefe: zoom leve da camera, tremor (se
+## ligado nas configuracoes) e nome gigante elastico na tela.
+func _boss_entrance(kind: String) -> void:
+    _shake(1.5)
+    if juice != null:
+        juice.boss_title(
+            "⚔ TITÃ 5×5 ⚔" if kind == "master5" else "⚔ ELITE 3×3 ⚔",
+            "Chefe obrigatório: resolva antes do tempo acabar!")
+    if camera != null and not _reduced_particles():
+        if _zoom_tween != null and _zoom_tween.is_valid():
+            _zoom_tween.kill()
+        camera.size = camera_size_home
+        _zoom_tween = create_tween()
+        _zoom_tween.tween_property(camera, "size",
+            camera_size_home * 0.905, 0.30) \
+            .set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+        _zoom_tween.tween_property(camera, "size",
+            camera_size_home, 0.75) \
+            .set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
 
 func _remove_actor(id: int) -> void:
     if not actors.has(id):
@@ -1910,11 +2084,17 @@ func _process(delta: float) -> void:
         _update_hud()
         return
     action_cooldown = maxf(0.0, action_cooldown - delta)
+    # Hit-stop micro: congela os relogios do jogo (onda/Fever/
+    # mecanicas) pelo mesmo tempo da tela — nao rouba tempo do
+    # jogador. A camada de festa segue animando por cima.
+    var frozen := hit_stop_timer > 0.0
+    if frozen:
+        hit_stop_timer = maxf(0.0, hit_stop_timer - delta)
     if shake_timer > 0.0:
         shake_timer = maxf(0.0, shake_timer - delta)
         var damp := shake_timer / shake_duration
         var drift := Vector3(sin(animation_clock * 73.0), 0.0,
-            cos(animation_clock * 58.0)) * (0.072 * damp)
+            cos(animation_clock * 58.0)) * (0.072 * damp * shake_strength)
         camera.position = camera_home + drift
     elif camera.position.distance_to(camera_home) > 0.0001:
         camera.position = camera_home
@@ -1922,7 +2102,7 @@ func _process(delta: float) -> void:
     var inside := get_viewport().get_visible_rect().has_point(mouse)
     var on_ui := _pointer_on_ui()
     var playing := director.phase == WaveRules.Phase.RUNNING and not paused and not offers_open
-    if playing:
+    if playing and not frozen:
         animation_clock += delta
         var just_ended: bool = fever.tick(delta)
         combo_streak = fever.streak
@@ -1946,17 +2126,56 @@ func _process(delta: float) -> void:
     if Input.mouse_mode != desired_cursor:
         Input.set_mouse_mode(desired_cursor)
 
+    # Vida dos cubos (Pacote Dopamina): idle respirando/balancando,
+    # hover inclina e cresce, clique squash & stretch, aura pulsa.
     for id in actors:
         var item: Dictionary = actors[id]
         var root: Node3D = item["root"]
+        var cube_node: Node3D = item["cube"]
         if playing and item["kind"] == "reinforced":
             var home: Vector2 = item["home"]
             root.position.x = home.x + sin(animation_clock * 0.8 + float(id)) * 0.10
             root.position.z = home.y + cos(animation_clock * 0.6 + float(id)) * 0.10
+        if item.has("base_scale"):
+            var hover_target := 1.0 if (playing and int(id) == focused_id) else 0.0
+            item["hover"] = lerpf(float(item["hover"]), hover_target,
+                clampf(delta * 11.0, 0.0, 1.0))
+            var hover := float(item["hover"])
+            item["squash_age"] = float(item["squash_age"]) + delta
+            var squash := 0.0
+            if float(item["squash_age"]) < 0.30:
+                squash = sin(PI * float(item["squash_age"]) / 0.30)
+            var breath := sin(animation_clock * 2.3 + float(id) * 1.7) * 0.018
+            var base := float(item["base_scale"])
+            cube_node.scale = Vector3(
+                base * (1.0 + breath + hover * 0.075 + squash * 0.13),
+                base * (1.0 - breath * 0.7 + hover * 0.075 - squash * 0.17),
+                base * (1.0 + breath + hover * 0.075 + squash * 0.13))
+            cube_node.position.y = float(item["base_y"]) \
+                + sin(animation_clock * 2.0 + float(id) * 2.1) * 0.028 \
+                + hover * 0.07
+            root.rotation.z = sin(animation_clock * 1.6 + float(id)) * 0.022 \
+                + hover * 0.05
+            root.rotation.x = cos(animation_clock * 1.35 + float(id)) * 0.018 \
+                - hover * 0.06
         if playing and item.has("accent") and is_instance_valid(item["accent"]):
             var accent: Node3D = item["accent"]
             accent.rotation.y = sin(animation_clock * 1.7 + float(id)) * 0.12
             accent.position.y = sin(animation_clock * 2.4 + float(id)) * 0.04
+            var aura := accent.get_node_or_null("SpecialAura") as MeshInstance3D
+            if aura != null:
+                var pulse := 1.0 + sin(animation_clock * 4.6 + float(id)) * 0.10
+                aura.scale = Vector3(pulse, 0.86 * pulse, pulse)
+                var aura_mat := aura.material_override as StandardMaterial3D
+                if aura_mat != null:
+                    var base_alpha := 0.20 if item["kind"] == "golden" else 0.10
+                    aura_mat.albedo_color.a = base_alpha \
+                        * (0.75 + 0.45 * (0.5 + 0.5 * sin(animation_clock * 4.6 + float(id))))
+            var halo := accent.get_node_or_null("SpecialHalo") as MeshInstance3D
+            if halo != null:
+                halo.rotation.y += delta * 1.15
+                var halo_pulse := 1.0 + sin(animation_clock * 3.4 + float(id)) * 0.045
+                halo.scale = Vector3(halo_pulse, 1.0, halo_pulse)
 
     var next_target := -1
     var ground: Variant = _cursor_ground_point()
@@ -1968,18 +2187,60 @@ func _process(delta: float) -> void:
     var mouse_pressed := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
     var pressed_edge := mouse_pressed and not mouse_was_pressed
     mouse_was_pressed = mouse_pressed
-    if playing:
+    if playing and not frozen:
         _tick_mechanics(delta, ground)
+    # Combo/Fever fogo + urgencia: a camada de festa desenha as
+    # chamas do medidor, as bordas do Fever e a vinheta dos 10 s.
+    # Com particulas reduzidas, a borda estatica antiga assume.
     if fever_border != null:
-        fever_border.visible = playing and fever.active()
+        fever_border.visible = playing and fever.active() and _reduced_particles()
         if fever_border.visible:
-            fever_border.modulate.a = 0.85 if _reduced_particles() else \
-                0.55 + 0.40 * (0.5 + 0.5 * sin(animation_clock * 6.5))
+            fever_border.modulate.a = 0.85
+    if juice != null:
+        juice.set_combo_state(
+            fever_frame.get_global_rect() if fever_frame != null else Rect2(),
+            DopamineRules.flame_level(fever.streak, fever.active())
+                if playing else 0,
+            playing and fever.active(),
+            DopamineRules.urgency(director.time_left) if playing else 0.0)
+    # Numero do combo pulsa com o nivel de chama; pilula de moedas
+    # pula a cada moeda que chega; relogio pulsa nos ultimos 10 s.
+    if fever_frame != null:
+        fever_frame.pivot_offset = fever_frame.size * 0.5
+        var level := DopamineRules.flame_level(fever.streak, fever.active())
+        fever_frame.scale = Vector2.ONE * (1.0 + (0.02 + float(level) * 0.016)
+            * (0.5 + 0.5 * sin(animation_clock * 8.5))) if level >= 2 and playing \
+            else Vector2.ONE
+    coin_pulse = maxf(0.0, coin_pulse - delta * 3.4)
+    if coins_panel != null:
+        coins_panel.pivot_offset = coins_panel.size * 0.5
+        coins_panel.scale = Vector2.ONE * (1.0 + 0.15 * sin(PI * coin_pulse))
+    if time_label != null:
+        var urgent := DopamineRules.urgency(director.time_left)
+        if playing and urgent > 0.0:
+            time_label.pivot_offset = time_label.size * 0.5
+            time_label.scale = Vector2.ONE * (1.0 + 0.22 * urgent
+                * (0.5 + 0.5 * sin(animation_clock * 10.0)))
+            if not _urgent_styled:
+                _urgent_styled = true
+                time_label.add_theme_color_override("font_color", Color("#d63c14"))
+        else:
+            time_label.scale = Vector2.ONE
+            if _urgent_styled:
+                _urgent_styled = false
+                time_label.remove_theme_color_override("font_color")
+    # Contador de moedas persegue o saldo salvo (animado).
+    if displayed_coins >= 0.0:
+        displayed_coins = DopamineRules.counter_step(
+            displayed_coins, float(progress.balance()), delta)
     for id in actors:
         var ring: MeshInstance3D = actors[id]["ring"]
         var locked_now: bool = animation_clock < float(actors[id].get("locked_until", 0.0))
         ring.visible = playing and (int(id) == focused_id or locked_now
             or int(id) == weak_target_id or current_event == "eclipse")
+        if ring.visible:
+            var ring_pulse := 1.0 + sin(animation_clock * 7.0) * 0.07
+            ring.scale = Vector3(ring_pulse, 1.0, ring_pulse)
     if is_instance_valid(hand):
         hand.set_targeting(focused_id >= 0)
         # Keep the fist closed throughout a held rotation, even while the
@@ -1990,7 +2251,8 @@ func _process(delta: float) -> void:
         hand.set_gripping(grip_now)
         hand.follow_pointer(mouse)
 
-    if not playing:
+    if not playing or frozen:
+        _update_hud()
         return
     # Congelar o tempo: so o relogio da onda para (director.tick). Fever,
     # animacoes, mecanicas e o jogador seguem normais.
@@ -2013,8 +2275,11 @@ func _process(delta: float) -> void:
                 collected_coin = true
                 if _credit_bonus(Mechanics.RAIN_COIN_VALUE, 5000):
                     _sound("coins")
-                    _spark(coin_pos, "coins", "+%d" % Mechanics.RAIN_COIN_VALUE)
-                    _fly_coins(coin_pos)
+                    _spark(coin_pos, "coins")
+                    if juice != null:
+                        juice.floating_text(_screen_pos(coin_pos + Vector3(0, 0.6, 0)),
+                            "+%d" % Mechanics.RAIN_COIN_VALUE, 52)
+                    _fly_coins(coin_pos, DopamineRules.scaled_count(5, _reduced_particles(), 2))
                 break
         if not collected_coin and focused_id >= 0 and focused_id == weak_target_id:
             _collect_weak_point()
@@ -2040,6 +2305,7 @@ func solve_actor_move(id: int) -> void:
     var cube: CubeBase = item["cube"]
     if cube.movement_busy or cube.is_solved() or bool(item["awarded"]):
         return
+    item["squash_age"] = 0.0 # squash & stretch do clique
     if Mechanics.shield_active(String(item["kind"]), director.wave_index) \
             and item.has("shield") \
             and not (item["shield"] as Mechanics.Shield).broken:
@@ -2051,8 +2317,14 @@ func solve_actor_move(id: int) -> void:
             hand.celebrate_gesture()
         if broke:
             _sound("shield_break")
-            _spark(item["root"].position + Vector3(0, cube.position.y, 0),
-                "elite", "ESCUDO QUEBRADO!")
+            _spark(item["root"].position + Vector3(0, cube.position.y, 0), "elite")
+            if juice != null:
+                juice.explode(_screen_pos(item["root"].position
+                    + Vector3(0, cube.position.y, 0)), 30, 0)
+                juice.floating_text(_screen_pos(item["root"].position
+                    + Vector3(0, cube.position.y + 0.5, 0)),
+                    "ESCUDO QUEBRADO!", 44, Color("#cdb8ff"))
+            _shake(0.7)
             message_label.text = "Escudo quebrado! Agora gire o Blindado."
         else:
             _sound("shield_crack")
@@ -2231,22 +2503,35 @@ func _resolve_solved_actor(id: int, chain_depth: int) -> void:
     var solved_kind: String = String(item["kind"])
     if saved:
         journal.record_cube(String(item["kind"]), int(progress.data["run_number"]), id)
-        _sound("solved")
-        _sound("coins")
-        _spark(item["root"].position + Vector3(0.0, cube.position.y, 0.0),
-            "solved", "+%d moedas  +%d XP" % [int(reward["coins"]), int(reward["xp"])])
+        # Pacote Dopamina: resolver = explosao. Pop pentatonico pelo
+        # combo + explosao pela faixa de valor, pecas coloridas com
+        # gravidade, anel/flash, "+N" gigante e moedas em arco ate a
+        # pilula (contador anima ate o saldo ja salvo). Hit-stop
+        # micro congela os relogios junto: nao rouba tempo da onda.
+        var audio := get_node("/root/KubeAudio")
+        audio.play_pop(combo_streak, int(reward["coins"]))
+        audio.play_explosion(int(reward["coins"]))
+        hit_stop_timer = DopamineRules.hit_stop_seconds(
+            int(reward["coins"]), _shake_enabled())
+        _shake(0.55 + float(DopamineRules.tier_for_value(int(reward["coins"]))) * 0.35)
+        var burst_at := _screen_pos(solved_pos + Vector3(0.0, cube.position.y, 0.0))
+        var counts := {"coins": 6}
+        if juice != null:
+            counts = juice.explode(burst_at, int(reward["coins"]), combo_streak)
+            juice.floating_text(burst_at, "+%d" % int(reward["coins"]),
+                DopamineRules.floating_text_size(int(reward["coins"]), combo_streak))
+            juice.floating_text(burst_at + Vector2(0, 62),
+                "+%d XP" % int(reward["xp"]), 34, Color("#7df0c8"))
+        _fly_coins(solved_pos, int(counts["coins"]))
         if mirror_used:
             _spark(solved_pos + Vector3(0.0, cube.position.y + 0.7, 0.0),
                 "coins", "🪞 ESPELHO MÁGICO x2!")
-        if not _reduced_particles():
-            _spark(solved_pos + Vector3(0.5, cube.position.y + 0.3, 0.3), "coins")
-            _spark(solved_pos + Vector3(-0.5, cube.position.y + 0.3, -0.3), "level")
-            _fly_coins(solved_pos)
-            if fever_label != null:
-                fever_label.pivot_offset = fever_label.size * 0.5
-                var pulse := create_tween()
-                pulse.tween_property(fever_label, "scale", Vector2(1.22, 1.22), 0.09)
-                pulse.tween_property(fever_label, "scale", Vector2.ONE, 0.16)
+        if fever_label != null:
+            fever_label.pivot_offset = fever_label.size * 0.5
+            var pulse := create_tween()
+            pulse.tween_property(fever_label, "scale", Vector2(1.3, 1.3), 0.09)
+            pulse.tween_property(fever_label, "scale", Vector2.ONE, 0.20) \
+                .set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
         message_label.text = "%s resolvido! +%d moedas salvas · +%d XP" % [
             String(director.variant_info(item["kind"])["label"]),
             int(reward["coins"]), int(reward["xp"])
@@ -2373,6 +2658,8 @@ func _finish_wave() -> void:
     _clear_actors()
     _clear_rain_coins()
     _clear_weak_point()
+    if juice != null:
+        juice.clear_all()
     freeze_timer = 0.0
     current_event = ""
     if eclipse_dim != null:
@@ -2386,15 +2673,24 @@ func _finish_wave() -> void:
         _shake()
     elif director.phase == WaveRules.Phase.VICTORY:
         _sound("victory")
-        _spark(Vector3.ZERO, "level", "VITÓRIA!")
-        if not _reduced_particles():
-            _spark(Vector3(-2.4, 1.0, 0.6), "coins")
-            _spark(Vector3(2.4, 1.0, -0.6), "solved")
-            _spark(Vector3(0, 1.4, 1.2), "elite")
-        _show_banner("🏆 VITÓRIA! 10 ONDAS!", "Os dois atos vencidos. O Jardim é seu!", 3.2)
+        _spark(Vector3.ZERO, "level")
+        if juice != null:
+            juice.confetti_rain(170)
+            juice.fly_coins(Vector2(640, 300), _coin_pill_center(),
+                DopamineRules.scaled_count(12, _reduced_particles(), 4))
+        # Sem banner: o titulo do resumo ja grita a vitoria; a chuva
+        # de confete/moedas e a festa por cima dele.
+    elif director.phase == WaveRules.Phase.DEFEAT:
+        _sound("error")
+        if result_dim != null:
+            result_dim.color = Color(0.03, 0.05, 0.12, 0.80)
+        if juice != null:
+            juice.set_combo_state(Rect2(), 0, false, 0.0)
     else:
         _sound("wave")
         _spark(Vector3.ZERO, "wave", "ONDA CONCLUÍDA")
+        if juice != null and not _reduced_particles():
+            juice.confetti_rain(46)
     combo_streak = 0
     fever.reset_wave()
     routes.clear_after_wave()
@@ -2514,7 +2810,9 @@ func _update_hud() -> void:
         xp_bar.max_value = maxi(prev_xp + 1, next_xp)
         xp_bar.value = director.wallet.xp
     if bank_label != null:
-        bank_label.text = "✦ %d MOEDAS" % progress.balance()
+        if displayed_coins < 0.0 or displayed_coins > float(progress.balance()):
+            displayed_coins = float(progress.balance())
+        bank_label.text = "✦ %d MOEDAS" % int(round(displayed_coins))
         if coins_sub_label != null:
             coins_sub_label.text = "%d livres p/ oficina" % workshop.available(
                 director.wallet.coins, progress.balance())
@@ -2531,7 +2829,7 @@ func _update_hud() -> void:
             contract_label.text += "  ·  " + next_goal
     if fever_label != null and fever != null:
         if fever.active():
-            fever_label.text = "✦ FEVER  ·  COMBO x%d" % fever.streak
+            fever_label.text = "✦ FEVER  ·  x%d" % fever.streak
             fever_hint.text = "%.1f s  ·  +20%%" % fever.seconds_left()
             fever_bar.max_value = FeverEngine.FEVER_DURATION
             fever_bar.value = fever.seconds_left()
