@@ -4,6 +4,21 @@
 
 > **Estado do desenvolvimento:** C0–C13, fases visuais, fonte Baloo 2, ícones, o **Pacote 1** (10 ondas em 2 atos) e o **Pacote 2** (música por fase e cartas novas) integrados à `main` (`37ff75a`). A nova tela inicial **Hub Jardim ensolarado** (abaixo) está na branch local `dev/hub-jardim`, aguardando avaliação antes de qualquer push/merge.
 
+## Pacote Ajudantes — slimes que devoram kubos (branch local `dev/pacote-ajudantes`, empilhada sobre a dopamina, em avaliação)
+
+Automação que não deixa o jogo chato: contratar **slimes**
+gelatinosos de cores alteráveis (persistem no save) que pulam pelo
+mapa, **devoram kubos e montam dentro do corpo translúcido** —
+dá pra ver o kubo girando lá dentro. Upar faz o slime crescer e
+carregar **2, depois 3 kubos simultâneos**; até 3 slimes na equipe,
+pelo mesmo bolso da oficina. Kubo montado brilha esperando o
+**clique do jogador** para estourar a recompensa com a festa da
+dopamina — nada paga sozinho. Dourado ele persegue e só engole se
+alcançar; Blindado só sem escudo; **chefe nunca é comido** (torcida
+da borda). Montar drena energia, dormir/resolver recarrega, Fever
+é frenesi. Números, regras e testes:
+[Pacote Ajudantes](docs/checkpoints/pacote-ajudantes.md).
+
 ## Pacote Dopamina — a partida com festa (branch local `dev/pacote-dopamina`, em avaliação)
 
 O visual da partida foi julgado fraco e sem dopamina; este pacote
