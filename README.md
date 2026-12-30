@@ -2,9 +2,23 @@
 
 **KubRogue** é um jogo single-player de ação roguelite arcade, em um campo gramado aberto em visão superior 2.5D com cubos 3D manipuláveis. A mão do jogador é controlada pelo mouse e "resolve" cubos coloridos por rotações válidas de suas camadas. Cada cubo completado concede moedas e experiência, enquanto ondas mais exigentes introduzem cubos maiores, variantes, escolhas de melhorias e decisões de risco.
 
-> **Estado do desenvolvimento:** C0–C13, fases visuais, fonte Baloo 2, ícones, o **Pacote 1** (10 ondas em 2 atos) e o **Pacote 2** (música por fase e cartas novas) integrados à `main` (`37ff75a`). A nova tela inicial **Hub Jardim ensolarado** (abaixo) está na branch local `dev/hub-jardim`, aguardando avaliação antes de qualquer push/merge.
+> **Estado do desenvolvimento:** C0–C13, fases visuais, fonte Baloo 2, ícones, Pacotes 1 (10 ondas em 2 atos) e 2 (música por fase e cartas), Hub Jardim ensolarado, Pacote Dopamina e Pacote Ajudantes (slimes) integrados à `main` (`50c65a0`). O **Pacote 3** (abaixo) está na branch local `dev/pacote3-desbloqueios`, aguardando avaliação antes de qualquer push/merge.
 
-## Pacote Ajudantes — slimes que devoram kubos (branch local `dev/pacote-ajudantes`, empilhada sobre a dopamina, em avaliação)
+## Pacote 3 — Desbloqueios progressivos + mutadores (branch local `dev/pacote3-desbloqueios`, em avaliação)
+
+Motivo para voltar sem trancar a diversão: trilha de **13 marcos**
+entre runs que só adiciona conteúdo — 3 cartas novas (Fome de
+Slime, Combo Eterno, Bolso Fundo), 4 cores de slime novas, 5
+mutadores novos e o logo dourado da hub. Primeiro desbloqueio na
+1ª partida concluída; **crédito retroativo** concede tudo que
+recordes/histórico/bestiário já provam. Hub mostra o próximo
+desbloqueio com progresso, tela de coleção e celebração com
+confete. **8 mutadores** de risco/recompensa (0–2 por partida,
++10% a +25% de moedas cada) e **mutador do dia** determinístico
+no Desafio do Dia. Regras, curva e testes:
+[Pacote 3](docs/checkpoints/pacote3-desbloqueios-mutadores.md).
+
+## Pacote Ajudantes — slimes que devoram kubos (integrado à `main`)
 
 Automação que não deixa o jogo chato: contratar **slimes**
 gelatinosos de cores alteráveis (persistem no save) que pulam pelo
@@ -19,7 +33,7 @@ da borda). Montar drena energia, dormir/resolver recarrega, Fever
 é frenesi. Números, regras e testes:
 [Pacote Ajudantes](docs/checkpoints/pacote-ajudantes.md).
 
-## Pacote Dopamina — a partida com festa (branch local `dev/pacote-dopamina`, em avaliação)
+## Pacote Dopamina — a partida com festa (integrado à `main`)
 
 O visual da partida foi julgado fraco e sem dopamina; este pacote
 recria o espírito da referência aprovada com sistemas reais: cubos
