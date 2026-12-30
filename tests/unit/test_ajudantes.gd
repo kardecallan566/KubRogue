@@ -55,8 +55,8 @@ func _test() -> void:
     check(Rules.is_boss_wave(4) and Rules.is_boss_wave(9), "ondas de chefe")
 
     # Cores alteraveis.
-    check(Rules.COLORS.size() == 6, "paleta de 6 cores")
-    check(Rules.color_name(0) == "Verde" and Rules.color_name(6) == "Verde",
+    check(Rules.COLORS.size() == 10, "paleta de 10 cores (6 base + 4 da trilha)")
+    check(Rules.color_name(0) == "Verde" and Rules.color_name(10) == "Verde",
         "cor gira na paleta")
 
     # Energia.

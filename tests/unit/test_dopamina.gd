@@ -147,7 +147,7 @@ func _run() -> void:
 
     # Audio: pop/explosao/moeda sintetizados, cache e volume mandando.
     var sound = get_root().get_node("KubeAudio")
-    check(sound.effects.size() == 24, "24 SFX (20 classicos + 4 slimes)")
+    check(sound.effects.size() == 26, "26 SFX (20 classicos + 4 slimes + 2 pacote3)")
     var pop1: AudioStreamWAV = sound.pop_stream(1, 10)
     var pop6: AudioStreamWAV = sound.pop_stream(6, 32)
     check(pop1 != null and pop1.data.size() > 4000, "pop sintetizado")

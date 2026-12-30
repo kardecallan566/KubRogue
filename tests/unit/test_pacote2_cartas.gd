@@ -26,8 +26,8 @@ func _same_trio(a: Array, b: Array) -> bool:
     return true
 
 func _run() -> void:
-    # --- Pool de 14 cartas completas e com icone proprio ---
-    check(Build.CARDS.size() == 14, "14 cartas no pool")
+    # --- Pool de 17 cartas completas e com icone proprio ---
+    check(Build.CARDS.size() == 17, "17 cartas no pool (14 + 3 da trilha)")
     var seen_ids: Array[String] = []
     for card in Build.CARDS:
         var id: String = String(card["id"])
