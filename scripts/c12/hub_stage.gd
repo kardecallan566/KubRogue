@@ -723,6 +723,7 @@ func _open_modal() -> void:
     VisualTheme.apply(dialog_center)
     dialog_dim.visible = true
     dialog_center.visible = true
+    modal_scroll.scroll_vertical = 0
 
 func _close_modal() -> void:
     dialog_dim.visible = false
@@ -1047,7 +1048,7 @@ func _show_collection(achievements_first: bool = false) -> void:
 ## Pacote 3.5: tela da arvore de progressao.
 func _show_tree() -> void:
     _clear_modal()
-    _set_modal_dimensions(1120, 640)
+    _set_modal_dimensions(1080, 600)
     var heading := _label(dialog_box, "🌳  ÁRVORE DE PROGRESSÃO", 25)
     heading.name = "Title"
     heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1059,12 +1060,12 @@ func _show_tree() -> void:
     dialog_box.add_child(row)
     tree_view = TreeView.new()
     tree_view.name = "TreeView"
-    tree_view.custom_minimum_size = Vector2(740, 500)
+    tree_view.custom_minimum_size = Vector2(700, 420)
     tree_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     row.add_child(tree_view)
     tree_view.node_selected.connect(_on_tree_node_selected)
     var side := VBoxContainer.new()
-    side.custom_minimum_size = Vector2(270, 0)
+    side.custom_minimum_size = Vector2(260, 0)
     side.add_theme_constant_override("separation", 8)
     row.add_child(side)
     tree_detail_title = _label(side, "Toque num nó", 20)

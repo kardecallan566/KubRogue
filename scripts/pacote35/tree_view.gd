@@ -19,6 +19,7 @@ var _positions: Dictionary = {}
 
 func _init() -> void:
     mouse_filter = Control.MOUSE_FILTER_STOP
+    clip_contents = true
 
 
 func setup(p_owned: Array, p_balance: int) -> void:
@@ -51,13 +52,13 @@ func node_position(entry: Dictionary) -> Vector2:
         if String(Rules.BRANCHES[i]["id"]) == String(entry["branch"]):
             branch_index = i
     var layer := int(entry["layer"])
-    var spread := size.x * 0.86
-    var base_x := size.x * 0.07 + spread * (float(branch_index) + 0.5) \
+    var spread := size.x * 0.76
+    var base_x := size.x * 0.12 + spread * (float(branch_index) + 0.5) \
         / float(Rules.BRANCHES.size())
     # Galho curva para fora conforme sobe, como arvore de verdade.
-    var lean := (float(branch_index) - 1.5) * size.x * 0.028 \
+    var lean := (float(branch_index) - 1.5) * size.x * 0.010 \
         * float(layer)
-    var y := size.y * (0.90 - 0.205 * float(layer))
+    var y := size.y * (0.92 - 0.19 * float(layer))
     return Vector2(base_x + lean, y)
 
 

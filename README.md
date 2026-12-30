@@ -2,7 +2,22 @@
 
 **KubRogue** é um jogo single-player de ação roguelite arcade, em um campo gramado aberto em visão superior 2.5D com cubos 3D manipuláveis. A mão do jogador é controlada pelo mouse e "resolve" cubos coloridos por rotações válidas de suas camadas. Cada cubo completado concede moedas e experiência, enquanto ondas mais exigentes introduzem cubos maiores, variantes, escolhas de melhorias e decisões de risco.
 
-> **Estado do desenvolvimento:** C0–C13, fases visuais, fonte Baloo 2, ícones, Pacotes 1 (10 ondas em 2 atos) e 2 (música por fase e cartas), Hub Jardim ensolarado, Pacote Dopamina e Pacote Ajudantes (slimes) integrados à `main` (`50c65a0`). O **Pacote 3** (abaixo) está na branch local `dev/pacote3-desbloqueios`, aguardando avaliação antes de qualquer push/merge.
+> **Estado do desenvolvimento:** C0–C13, fases visuais, fonte Baloo 2, ícones, Pacotes 1 (10 ondas em 2 atos) e 2 (música por fase e cartas), Hub Jardim ensolarado, Pacote Dopamina e Pacote Ajudantes (slimes) integrados à `main` (`50c65a0`). O **Pacote 3** está na branch local `dev/pacote3-desbloqueios` e o **Pacote 3.5** (abaixo) empilhado nele em `dev/pacote35-conquistas-arvore`, aguardando avaliação antes de qualquer push/merge.
+
+## Pacote 3.5 — Conquistas + árvore de progressão (branch local `dev/pacote35-conquistas-arvore`, em avaliação)
+
+Três sistemas conversando: desbloqueio é conteúdo novo, **conquista**
+é reconhecimento + **Estrelas**, e a **árvore** é onde as Estrelas
+viram poder permanente do seu jeito. **25 conquistas**
+bronze/prata/ouro (Combate, Combo, Slimes, Fases, Desafio,
+Mutadores) com medalha desenhada, toast elástico com confete na
+partida e crédito retroativo — **43 Estrelas** ganháveis no total.
+**Árvore** desenhada como árvore de verdade na hub: 4 galhos
+(Mão, Slimes, Economia, Fever) × 4 camadas, galho completo custa
+27★ (fecha ~1 galho e meio: escolha de build), reset grátis.
+Topos mudam a run: slime grátis no início, oferta com 4 cartas,
+Fever pela metade, mão lendária. Regras e números:
+[Pacote 3.5](docs/checkpoints/pacote35-conquistas-arvore.md).
 
 ## Pacote 3 — Desbloqueios progressivos + mutadores (branch local `dev/pacote3-desbloqueios`, em avaliação)
 

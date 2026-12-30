@@ -1,4 +1,4 @@
-name: KubRogue C0-C13 + Pacotes 1/2/Dopamina/Ajudantes/3 - Godot 4.7.2 validation
+name: KubRogue C0-C13 + Pacotes 1/2/Dopamina/Ajudantes/3/3.5 - Godot 4.7.2 validation
 
 on:
   push:
@@ -8,6 +8,7 @@ on:
       - 'dev/pacote1-**'
       - 'dev/pacote-**'
       - 'dev/pacote3-**'
+      - 'dev/pacote35-**'
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -368,6 +369,20 @@ jobs:
           set -eo pipefail
           timeout 150s godot --headless --path . --script res://tests/integration/test_pacote3_game.gd 2>&1 | tee /tmp/pacote3-game.log
           if grep -Eq 'SCRIPT ERROR:|Parse Error:|Compile Error:|ERROR:|PACOTE3 STAGE FAIL:' /tmp/pacote3-game.log; then exit 1; fi
+
+      - name: Pacote35 achievements, Stars and progression tree rules
+        shell: bash
+        run: |
+          set -eo pipefail
+          timeout 90s godot --headless --path . --script res://tests/unit/test_pacote35.gd 2>&1 | tee /tmp/pacote35-unit.log
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Compile Error:|ERROR:|PACOTE35 UNIT FAIL:' /tmp/pacote35-unit.log; then exit 1; fi
+
+      - name: Pacote35 hub tree, collection, toast and tree bonuses in the real stage
+        shell: bash
+        run: |
+          set -eo pipefail
+          timeout 150s godot --headless --path . --script res://tests/integration/test_pacote35_game.gd 2>&1 | tee /tmp/pacote35-game.log
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Compile Error:|ERROR:|PACOTE35 STAGE FAIL:' /tmp/pacote35-game.log; then exit 1; fi
 
       - name: Windows Desktop export preset validation
         shell: bash

@@ -1147,8 +1147,12 @@ func _build_hud() -> void:
     toast_row.add_child(toast_column)
     achievement_toast_title = _add_label(toast_column, "", 15)
     achievement_toast_title.name = "AchievementToastTitle"
+    achievement_toast_title.add_theme_color_override(
+        "font_color", Color("#b97a12"))
     achievement_toast_detail = _add_label(toast_column, "", 17)
     achievement_toast_detail.name = "AchievementToastDetail"
+    achievement_toast_detail.add_theme_color_override(
+        "font_color", Color("#39413a"))
     achievement_toast.visible = false
     overlay.add_child(achievement_toast)
     juice.coin_arrived.connect(_on_coin_arrived)

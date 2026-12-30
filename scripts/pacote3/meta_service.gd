@@ -66,6 +66,19 @@ func configure(adapter: Store) -> void:
         achievements = _sanitize_achievements(
             raw.get("achievements", {}))
         tree_nodes = _sanitize_tree(raw.get("tree", []))
+        # Saldo nunca negativo: save adulterado perde nos do topo.
+        while Progress.stars_balance(achievements.keys(),
+                tree_nodes) < 0 and not tree_nodes.is_empty():
+            var worst := ""
+            var worst_layer := -1
+            for node_id in tree_nodes:
+                var layer := int(Progress.node_by_id(
+                    node_id).get("layer", 0))
+                if layer > worst_layer:
+                    worst_layer = layer
+                    worst = node_id
+            tree_nodes.erase(worst)
+            tree_nodes = _sanitize_tree(tree_nodes)
     meta_changed.emit()
 
 
