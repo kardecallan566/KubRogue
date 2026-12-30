@@ -4,6 +4,26 @@
 
 > **Estado do desenvolvimento:** C0–C13, fases visuais, fonte Baloo 2, ícones, o **Pacote 1** (10 ondas em 2 atos) e o **Pacote 2** (música por fase e cartas novas) integrados à `main` (`37ff75a`). A nova tela inicial **Hub Jardim ensolarado** (abaixo) está na branch local `dev/hub-jardim`, aguardando avaliação antes de qualquer push/merge.
 
+## Pacote Dopamina — a partida com festa (branch local `dev/pacote-dopamina`, em avaliação)
+
+O visual da partida foi julgado fraco e sem dopamina; este pacote
+recria o espírito da referência aprovada com sistemas reais: cubos
+**glossy candy** com shader de brilho/fresnel, bevel generoso,
+contorno grosso e sombra de contato nas 3 fases; cubos vivos
+(respiram, hover inclina/cresce, clique squash & stretch, giro com
+overshoot); **resolver = explosão** de peças coloridas com anel,
+flash, micro hit-stop (relógio da onda congela junto, sem roubar
+tempo), **"+N" gigante dourado** e moedas em arco até a pílula que
+pula com contador animado; **combo pegando fogo** e **Fever com as
+bordas da tela em chamas**; pop de resolução subindo a escala
+pentatônica com o combo, explosão maior para cubo caro e tilintar
+crescente de moeda; chefe com zoom + nome gigante, vitória com
+chuva de confete, carta voando para o HUD. Partículas reduzidas
+corta a festa para 40% e tremor desligado mantém só o hit-stop
+micro; tetos duros de partículas sem vazar nós. Saves, economia e
+regras intactos. Detalhes, parâmetros e performance medida:
+[Pacote Dopamina](docs/checkpoints/pacote-dopamina.md).
+
 ## Hub — Jardim ensolarado (branch local `dev/hub-jardim`, em avaliação)
 
 A tela inicial deixou de ser um cartão no meio de fundo verde chapado: jardim pintado em tela cheia, logo KUBROGUE grande com contorno e balanço, cubos flutuantes animados, pólen subindo, botões suculentos com ícones vetoriais (JOGAR pulsando), pílulas com moedas/recordes reais e card do Desafio do Dia clicável. Fluxos e saves intactos. Detalhes: [Hub Jardim](docs/checkpoints/hub-jardim.md).
