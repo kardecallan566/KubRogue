@@ -1380,7 +1380,13 @@ func _next_achievement_toast() -> void:
         0.55).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
     tween.tween_callback(func() -> void: _sound("star"))
     tween.tween_interval(2.6)
-    tween.tween_property(achievement_toast, "modulate:a", 0.0, 0.4)
+    tween.set_parallel(true)
+    tween.tween_property(achievement_toast, "modulate:a", 0.0, 0.42) \
+        .set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+    tween.tween_property(achievement_toast, "position:x",
+        target_x + 46.0, 0.42) \
+        .set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+    tween.chain()
     tween.tween_callback(func() -> void:
         achievement_toast.visible = false
         _toast_busy = false
