@@ -113,7 +113,7 @@ func _run() -> void:
     check(not sound.intensity_player.playing, "camada para ao zerar")
 
     # SFX novos das mecanicas/cartas, mantendo os dez antigos.
-    check(sound.effects.size() == 26, "26 SFX sintetizados (20 classicos + 4 slimes + 2 pacote3)")
+    check(sound.effects.size() == 29, "29 SFX sintetizados (20 classicos + 4 slimes + 2 pacote3 + 3 pacote35)")
     for kind in ["fugitive_lock", "shield_crack", "shield_break", "weak_point",
             "split", "event", "freeze", "bomb", "mirror", "magnet"]:
         check(sound.effects.has(kind), "SFX novo existe: " + kind)

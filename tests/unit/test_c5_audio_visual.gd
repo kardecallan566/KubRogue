@@ -15,7 +15,7 @@ func check(ok: bool, message: String) -> void:
 func _run() -> void:
     var sound = get_root().get_node("KubeAudio")
     # Pacote 2: ten original SFX plus ten for mechanics/cards.
-    check(sound.effects.size() == 26, "all 26 procedural SFX generated (20 + 4 slimes + 2 pacote3)")
+    check(sound.effects.size() == 29, "all 29 procedural SFX generated (20 + 4 slimes + 2 pacote3 + 3 pacote35)")
     check(sound.voices.size() == 6, "voice pool bounded")
     check(sound.music_player.stream != null, "looping music synthesized")
     check(sound.music_player.stream.loop_mode == AudioStreamWAV.LOOP_FORWARD, "music actually loops")

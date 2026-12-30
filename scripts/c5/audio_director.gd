@@ -47,6 +47,8 @@ const SFX_KINDS := [
     "slime_gulp", "slime_ready", "slime_hire", "slime_sleep",
     # Pacote 3: desbloqueio e mutador.
     "unlock", "mutator",
+    # Pacote 3.5: conquista, Estrela e compra de no da arvore.
+    "achievement", "star", "tree_buy",
 ]
 
 var music_player: AudioStreamPlayer
@@ -943,7 +945,7 @@ func _synthesize_effect(kind: String) -> AudioStreamWAV:
         "fugitive_lock", "shield_crack", "shield_break", "weak_point", "split", \
         "event", "freeze", "bomb", "mirror", "magnet", \
         "slime_gulp", "slime_ready", "slime_hire", "slime_sleep", \
-        "unlock", "mutator":
+        "unlock", "mutator", "achievement", "star", "tree_buy":
             return _synthesize_new_effect(kind)
     var duration := 0.34 if kind == "victory" else (0.45 if kind == "level" else 0.19)
     var count := int(RATE * duration)
@@ -994,6 +996,9 @@ func _synthesize_new_effect(kind: String) -> AudioStreamWAV:
         "slime_sleep": duration = 0.58
         "unlock": duration = 0.72
         "mutator": duration = 0.5
+        "achievement": duration = 0.66
+        "star": duration = 0.34
+        "tree_buy": duration = 0.5
     var count := int(RATE * duration)
     var buffer := PackedFloat32Array()
     buffer.resize(count)
@@ -1122,6 +1127,35 @@ func _synthesize_new_effect(kind: String) -> AudioStreamWAV:
                 value = (0.7 * sin(phase) + 0.45 * sin(phase_b)) \
                     * sin(PI * p) * attack \
                     + bright_noise * 0.18 * sin(PI * p)
+            "achievement":
+                # Arpejo curto de sino (E6 G6 C7) com brilho macio:
+                # celebra sem competir com a musica.
+                var ach_notes := [1318.5, 1568.0, 2093.0]
+                var ach_index := mini(2, int(p * 3.0))
+                var ach_t := t - float(ach_index) * duration / 3.0
+                phase += TAU * float(ach_notes[ach_index]) / float(RATE)
+                phase_b += TAU * float(ach_notes[ach_index]) * 2.0 \
+                    / float(RATE)
+                value = (sin(phase) + 0.22 * sin(phase_b)) * attack \
+                    * exp(-6.5 * maxf(ach_t, 0.0)) \
+                    + bright_noise * 0.04 * exp(-30.0 * maxf(ach_t, 0.0))
+            "star":
+                # Tilintar de Estrela: dois sininhos agudos descendo.
+                var star_freq := 2637.0 if p < 0.4 else 1975.5
+                phase += TAU * star_freq / float(RATE)
+                value = (sin(phase) + 0.3 * sin(phase * 2.0)) * attack \
+                    * exp(-11.0 * t)
+            "tree_buy":
+                # Pop de madeira + farfalhar de folhas + sino final.
+                var wood_freq := 320.0 * pow(0.62, p)
+                phase += TAU * wood_freq / float(RATE)
+                phase_b += TAU * 1568.0 / float(RATE)
+                var leaf := bright_noise * 0.16 * sin(PI * p) \
+                    * exp(-4.0 * t)
+                var bell := sin(phase_b) * 0.5 \
+                    * exp(-9.0 * maxf(t - duration * 0.45, 0.0)) \
+                    * (1.0 if p > 0.45 else 0.0)
+                value = sin(phase) * attack * exp(-10.0 * t) + leaf + bell
             "slime_sleep":
                 # Bocejo descendente sonolento com respiro de ruido.
                 var yawn_freq := 620.0 * pow(0.52, p)
