@@ -1,4 +1,4 @@
-name: KubRogue C0-C13 + Pacotes 1/2/Dopamina - Godot 4.7.2 validation
+name: KubRogue C0-C13 + Pacotes 1/2/Dopamina/Ajudantes - Godot 4.7.2 validation
 
 on:
   push:
@@ -339,6 +339,20 @@ jobs:
           set -eo pipefail
           timeout 120s godot --headless --path . --script res://tests/integration/test_dopamina_game.gd 2>&1 | tee /tmp/dopamina-game.log
           if grep -Eq 'SCRIPT ERROR:|Parse Error:|Compile Error:|ERROR:|DOPAMINA STAGE FAIL:' /tmp/dopamina-game.log; then exit 1; fi
+
+      - name: Pacote Ajudantes slime rules, capacity and energy
+        shell: bash
+        run: |
+          set -eo pipefail
+          timeout 90s godot --headless --path . --script res://tests/unit/test_ajudantes.gd 2>&1 | tee /tmp/ajudantes-unit.log
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Compile Error:|ERROR:|AJUDANTES UNIT FAIL:' /tmp/ajudantes-unit.log; then exit 1; fi
+
+      - name: Pacote Ajudantes slimes eating and assembling in the real stage
+        shell: bash
+        run: |
+          set -eo pipefail
+          timeout 120s godot --headless --path . --script res://tests/integration/test_ajudantes_game.gd 2>&1 | tee /tmp/ajudantes-game.log
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Compile Error:|ERROR:|AJUDANTES STAGE FAIL:' /tmp/ajudantes-game.log; then exit 1; fi
 
       - name: Windows Desktop export preset validation
         shell: bash
