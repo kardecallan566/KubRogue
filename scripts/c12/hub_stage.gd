@@ -63,6 +63,7 @@ var tree_detail_title: Label
 var tree_detail_body: Label
 var tree_buy_button: Button
 var tree_stars_label: Label
+var tree_overlay: Control
 var _tree_selected := ""
 
 func _ready() -> void:
@@ -159,6 +160,19 @@ func _juicy_button(btn: Button, front: Color, edge: Color, ink: Color,
         style.content_margin_top = 8
         style.content_margin_bottom = 10
         btn.add_theme_stylebox_override(state, style)
+    var disabled_style := StyleBoxFlat.new()
+    disabled_style.bg_color = Color("#b9beb4")
+    disabled_style.border_color = Color("#8b948c")
+    disabled_style.set_border_width_all(3)
+    disabled_style.border_width_bottom = 6
+    disabled_style.set_corner_radius_all(26)
+    disabled_style.corner_detail = 14
+    disabled_style.content_margin_left = 84
+    disabled_style.content_margin_right = 28
+    disabled_style.content_margin_top = 8
+    disabled_style.content_margin_bottom = 10
+    btn.add_theme_stylebox_override("disabled", disabled_style)
+    btn.add_theme_color_override("font_disabled_color", Color("#5d6b5a"))
     btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
     btn.add_theme_font_override("font", FontService.extrabold())
     btn.add_theme_font_size_override("font_size", font_size)
@@ -728,6 +742,8 @@ func _open_modal() -> void:
 func _close_modal() -> void:
     dialog_dim.visible = false
     dialog_center.visible = false
+    if tree_overlay != null:
+        tree_overlay.visible = false
 
 func _set_modal_dimensions(panel_width: float, scroll_height: float) -> void:
     modal_panel.custom_minimum_size = Vector2(panel_width,0)
@@ -1045,46 +1061,132 @@ func _show_collection(achievements_first: bool = false) -> void:
         modal_scroll.scroll_vertical = int(ach_heading.position.y)
 
 
-## Pacote 3.5: tela da arvore de progressao.
+## Refino visual: arvore magica pintada em tela cheia (conceito
+## aprovado), medalhoes nos galhos e painel de detalhe madeira/creme
+## sobre a pintura. Sem modal/diagrama; regras intactas.
 func _show_tree() -> void:
-    _clear_modal()
-    _set_modal_dimensions(1080, 600)
-    var heading := _label(dialog_box, "🌳  ÁRVORE DE PROGRESSÃO", 25)
-    heading.name = "Title"
-    heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    tree_stars_label = _label(dialog_box, "", 16)
-    tree_stars_label.name = "TreeStars"
-    tree_stars_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    var row := HBoxContainer.new()
-    row.add_theme_constant_override("separation", 14)
-    dialog_box.add_child(row)
+    _close_modal()
+    if tree_overlay != null:
+        tree_overlay.queue_free()
+    tree_overlay = Control.new()
+    tree_overlay.name = "TreeOverlay"
+    tree_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    tree_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+    add_child(tree_overlay)
     tree_view = TreeView.new()
     tree_view.name = "TreeView"
-    tree_view.custom_minimum_size = Vector2(700, 420)
-    tree_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    row.add_child(tree_view)
+    tree_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    tree_view.reduced = bool(session.data["settings"].get(
+        "reduced_particles", false))
+    tree_overlay.add_child(tree_view)
     tree_view.node_selected.connect(_on_tree_node_selected)
+    # Titulo com presenca em pilula de madeira.
+    var title_pill := PanelContainer.new()
+    title_pill.name = "TreeTitlePill"
+    title_pill.set_anchors_preset(Control.PRESET_TOP_LEFT)
+    title_pill.offset_left = 22
+    title_pill.offset_top = 18
+    title_pill.offset_right = 478
+    title_pill.offset_bottom = 78
+    title_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    var title_style := _pill_style(Color(0.23, 0.13, 0.04, 0.88),
+        Color("#ffd75e"), 999)
+    title_style.border_width_bottom = 5
+    title_pill.add_theme_stylebox_override("panel", title_style)
+    tree_overlay.add_child(title_pill)
+    var heading := _hub_label(title_pill, "🌳  ÁRVORE DE PROGRESSÃO",
+        27, Color("#fff3c4"))
+    heading.name = "Title"
+    heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    heading.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+    heading.autowrap_mode = TextServer.AUTOWRAP_OFF
+    # Saldo de Estrelas em pilula dourada no topo direito.
+    var stars_pill := PanelContainer.new()
+    stars_pill.name = "TreeStarsPill"
+    stars_pill.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+    stars_pill.offset_left = -392
+    stars_pill.offset_right = -22
+    stars_pill.offset_top = 18
+    stars_pill.offset_bottom = 78
+    stars_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    var stars_style := _pill_style(Color(0.36, 0.24, 0.04, 0.90),
+        Color("#ffd75e"), 999)
+    stars_style.border_width_bottom = 5
+    stars_pill.add_theme_stylebox_override("panel", stars_style)
+    tree_overlay.add_child(stars_pill)
+    tree_stars_label = _hub_label(stars_pill, "", 20, Color.WHITE)
+    tree_stars_label.name = "TreeStars"
+    tree_stars_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    tree_stars_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+    tree_stars_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+    # Painel de detalhe madeira/creme no canto inferior direito.
+    var panel := PanelContainer.new()
+    panel.name = "TreeDetailPanel"
+    panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+    panel.offset_left = -372
+    panel.offset_right = -22
+    panel.offset_top = -318
+    panel.offset_bottom = -22
+    var panel_style := _pill_style(Color(1.0, 0.965, 0.875, 0.97),
+        Color("#8a5a33"), 26)
+    panel_style.set_border_width_all(3)
+    panel_style.border_width_bottom = 7
+    panel_style.content_margin_left = 22
+    panel_style.content_margin_right = 22
+    panel_style.content_margin_top = 16
+    panel_style.content_margin_bottom = 16
+    panel.add_theme_stylebox_override("panel", panel_style)
+    tree_overlay.add_child(panel)
     var side := VBoxContainer.new()
-    side.custom_minimum_size = Vector2(260, 0)
     side.add_theme_constant_override("separation", 8)
-    row.add_child(side)
-    tree_detail_title = _label(side, "Toque num nó", 20)
+    panel.add_child(side)
+    tree_detail_title = _hub_label(side, "Toque num nó", 23,
+        Color("#4a2f14"))
     tree_detail_title.name = "TreeDetailTitle"
-    tree_detail_body = _label(side,
+    tree_detail_body = _hub_label(side,
         "Conquistas pagam Estrelas. Gaste nos galhos do seu jeito: "
         + "fechar um galho inteiro custa 27★ e há 43★ no jogo, "
-        + "então escolha sua build. Resetar é grátis.", 14)
+        + "então escolha sua build. Resetar é grátis.", 15,
+        Color("#5d4a33"), false)
     tree_detail_body.name = "TreeDetailBody"
-    tree_buy_button = _button(side, "COMPRAR", _buy_tree_node, 240)
+    tree_detail_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+    tree_buy_button = _button(side, "COMPRAR", _buy_tree_node, 300)
     tree_buy_button.name = "TreeBuyButton"
+    tree_buy_button.custom_minimum_size = Vector2(300, 58)
     tree_buy_button.disabled = true
+    _juicy_button(tree_buy_button, Color("#57b93e"), Color("#2e7d32"),
+        Color.WHITE, 22, "play", Color("#2e7d32"))
     var reset_button := _button(side, "↻ RESETAR ÁRVORE (GRÁTIS)",
-        _reset_tree, 240)
+        _reset_tree, 300)
     reset_button.name = "TreeResetButton"
+    reset_button.custom_minimum_size = Vector2(300, 38)
     reset_button.set_meta("arcade_variant", "red")
-    _button(dialog_box, "VOLTAR", _close_modal, 210)
+    VisualTheme.apply(reset_button)
+    # Voltar discreto no canto inferior esquerdo.
+    var back := _button(tree_overlay, "VOLTAR", _close_modal, 196)
+    back.name = "TreeBackButton"
+    back.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+    back.offset_left = 22
+    back.offset_right = 218
+    back.offset_top = -82
+    back.offset_bottom = -22
+    back.custom_minimum_size = Vector2(196, 60)
+    _juicy_button(back, Color("#f08a7a"), Color("#c45f4f"),
+        Color.WHITE, 22, "exit", Color("#c45f4f"))
+    # Festa da compra por cima da pintura.
+    if hub_juice != null:
+        move_child(hub_juice, get_child_count() - 1)
     _refresh_tree()
-    _open_modal()
+    # Entrada suave: pintura e painel assentam sem salto.
+    tree_overlay.modulate.a = 0.0
+    var fade := create_tween()
+    fade.tween_property(tree_overlay, "modulate:a", 1.0, 0.28) \
+        .set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+    panel.pivot_offset = Vector2(175, 148)
+    panel.scale = Vector2.ONE * 0.92
+    var pop := create_tween()
+    pop.tween_property(panel, "scale", Vector2.ONE, 0.42) \
+        .set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
     if _tree_selected.is_empty():
         _on_tree_node_selected("mao_1")
     else:
@@ -1129,6 +1231,8 @@ func _on_tree_node_selected(id: String) -> void:
     tree_buy_button.text = "✓ COMPRADO" if owned \
         else "COMPRAR POR ★ %d" % int(entry["cost"])
     tree_buy_button.disabled = not buyable
+    tree_buy_button.add_theme_color_override("font_outline_color",
+        Color("#8b948c") if not buyable else Color("#1d5c26"))
     tree_view.select(id)
     get_node("/root/KubeAudio").play_sfx("tap")
 
@@ -1146,8 +1250,10 @@ func _buy_tree_node() -> void:
     tree_view.trigger_pulse(_tree_selected)
     if hub_juice != null and not bool(session.data["settings"].get(
             "reduced_particles", false)):
-        hub_juice.explode(Vector2(500, 300), 50, 3)
-        hub_juice.confetti_rain(30)
+        var at := tree_view.node_position(
+            ProgressRules.node_by_id(_tree_selected))
+        hub_juice.explode(at, 50, 3)
+        hub_juice.confetti_rain(24)
     _refresh()
 
 
