@@ -10,6 +10,7 @@ on:
       - 'dev/pacote3-**'
       - 'dev/pacote35-**'
       - 'dev/refino-**'
+      - 'dev/visual-**'
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -385,19 +386,33 @@ jobs:
           timeout 150s godot --headless --path . --script res://tests/integration/test_pacote35_game.gd 2>&1 | tee /tmp/pacote35-game.log
           if grep -Eq 'SCRIPT ERROR:|Parse Error:|Compile Error:|ERROR:|PACOTE35 STAGE FAIL:' /tmp/pacote35-game.log; then exit 1; fi
 
-      - name: Refino slime hop, tree art positions, SFX mix and ducking
+      - name: Refino slime hop, skill tree graph, SFX mix and ducking
         shell: bash
         run: |
           set -eo pipefail
           timeout 90s godot --headless --path . --script res://tests/unit/test_refino.gd 2>&1 | tee /tmp/refino-unit.log
           if grep -Eq 'SCRIPT ERROR:|Parse Error:|Compile Error:|ERROR:|REFINO UNIT FAIL:' /tmp/refino-unit.log; then exit 1; fi
 
-      - name: Refino full-screen tree, play modal without scroll, contained cube
+      - name: Refino skill tree graph, play modal without scroll, contained cube
         shell: bash
         run: |
           set -eo pipefail
           timeout 150s godot --headless --path . --script res://tests/integration/test_refino_game.gd 2>&1 | tee /tmp/refino-game.log
           if grep -Eq 'SCRIPT ERROR:|Parse Error:|Compile Error:|ERROR:|REFINO STAGE FAIL:' /tmp/refino-game.log; then exit 1; fi
+
+      - name: Visual v2 slime sprites and skill tree graph geometry
+        shell: bash
+        run: |
+          set -eo pipefail
+          timeout 90s godot --headless --path . --script res://tests/unit/test_visual_v2.gd 2>&1 | tee /tmp/visual-v2-unit.log
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Compile Error:|ERROR:|VISUAL V2 UNIT FAIL:' /tmp/visual-v2-unit.log; then exit 1; fi
+
+      - name: Visual v2 skill tree and slime sprite in real scenes
+        shell: bash
+        run: |
+          set -eo pipefail
+          timeout 150s godot --headless --path . --script res://tests/integration/test_visual_v2_game.gd 2>&1 | tee /tmp/visual-v2-game.log
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Compile Error:|ERROR:|VISUAL V2 STAGE FAIL:' /tmp/visual-v2-game.log; then exit 1; fi
 
       - name: Windows Desktop export preset validation
         shell: bash

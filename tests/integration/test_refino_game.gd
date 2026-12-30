@@ -64,7 +64,7 @@ func _run() -> void:
         and hub.dialog_box.find_child("MutatorGrid", true, false) != null,
         "fases, mutadores e modos no mesmo modal")
 
-    # Arvore: overlay tela cheia com pintura e painel de detalhe.
+    # Arvore v2: overlay tela cheia com grafo e painel de detalhe.
     hub._show_tree()
     await process_frame
     await process_frame
@@ -72,10 +72,10 @@ func _run() -> void:
         "arvore abre em tela cheia")
     check(hub.tree_view.size.x >= 1200.0
         and hub.tree_view.size.y >= 680.0,
-        "pintura da arvore cobre a tela: %s" % str(hub.tree_view.size))
+        "grafo da arvore cobre a tela: %s" % str(hub.tree_view.size))
     check(hub.find_child("TreeDetailPanel", true, false) != null
         and hub.find_child("TreeStarsPill", true, false) != null,
-        "painel madeira/creme e pilula de Estrelas")
+        "painel escuro e pilula de Estrelas")
     hub._close_modal()
     check(not hub.tree_overlay.visible, "voltar fecha a arvore")
     hub.queue_free()
@@ -118,10 +118,12 @@ func _run() -> void:
     game.slime_layer._visuals[0]["celebrate"] = 0.0
     game.slime_layer._animate(0, game.slime_layer._visuals[0],
         0.016, false, true)
-    var body := game.slime_layer._visuals[0]["body"] as MeshInstance3D
-    check(body.scale.x > body.scale.y * 1.25,
-        "gosma achatada, nao bola (%.2f x %.2f)"
-        % [body.scale.x, body.scale.y])
+    var sprite := game.slime_layer._visuals[0]["sprite"] as Sprite3D
+    check(sprite.texture != null
+        and sprite.billboard == BaseMaterial3D.BILLBOARD_ENABLED,
+        "slime personagem sprite de frente, nao disco 3D")
+    check(sprite.scale.x > 0.5 and sprite.position.y > 0.5,
+        "sprite com tamanho e altura de personagem")
 
     print("KubRogue Refino stage: %d failures" % failures)
     quit(0 if failures == 0 else 1)

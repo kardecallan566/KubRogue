@@ -1,6 +1,6 @@
 extends SceneTree
-## Refino visual/sonoro (unit): curva de pulo dos slimes, posicoes
-## dos nos sobre a arte da arvore, fundo pintado, mixagem por SFX
+## Refino visual/sonoro (unit): curva de pulo dos slimes, geometria
+## do grafo da arvore de habilidades, mixagem por SFX
 ## com ducking e timing escalonado da explosao. So apresentacao.
 const SlimeLayer = preload("res://scripts/ajudantes/slime_layer.gd")
 const TreeView = preload("res://scripts/pacote35/tree_view.gd")
@@ -33,11 +33,8 @@ func _run() -> void:
     check(SlimeLayer.hop_curve(0.95).y > 0.95,
         "recuperacao elastica volta ao normal")
 
-    # Arvore: fundo pintado carrega dos bytes crus e os 16 nos
-    # ficam dentro da tela, separados, camada subindo o galho.
-    var bg := TreeView.background_texture()
-    check(bg != null and bg.get_size() == Vector2(1600, 900),
-        "fundo da arvore magica 1600x900")
+    # Arvore v2: grafo de habilidades — raiz embaixo, 16 nos
+    # dentro da tela e a esquerda do painel, camadas subindo.
     var view := TreeView.new()
     view.size = Vector2(1280, 720)
     get_root().add_child(view)
@@ -45,8 +42,9 @@ func _run() -> void:
     var seen := {}
     for entry in Progress.NODES:
         var at := view.node_position(entry)
-        check(at.x > 60.0 and at.x < 1220.0 and at.y > 60.0
-            and at.y < 660.0, "no dentro da tela: " + String(entry["id"]))
+        check(at.x > 60.0 and at.x < 900.0 and at.y > 60.0
+            and at.y < 660.0, "no no grafo, fora do painel: "
+            + String(entry["id"]))
         var key := "%d,%d" % [int(at.x / 40.0), int(at.y / 40.0)]
         check(not seen.has(key), "nos nao se sobrepoem: " + key)
         seen[key] = true
@@ -57,6 +55,12 @@ func _run() -> void:
             {"branch": String(branch["id"]), "layer": 4})
         check(top.y < first.y, "camada 4 no alto do galho "
             + String(branch["id"]))
+        check(first.y < TreeView.ROOT_SPOT.y * 720.0,
+            "raiz abaixo da camada 1")
+    var mao_top := view.node_position({"branch": "mao", "layer": 4})
+    var fever_top := view.node_position({"branch": "fever", "layer": 4})
+    check(fever_top.x - mao_top.x > 500.0,
+        "galhos se abrem em leque a partir da raiz")
     view.queue_free()
 
     # Mixagem: tabela cobre os 29 SFX, UI abaixo dos momentos
