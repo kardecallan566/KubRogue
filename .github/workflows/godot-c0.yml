@@ -1,4 +1,4 @@
-name: KubRogue C0-C13 + Pacote1 - Godot 4.7.2 validation
+name: KubRogue C0-C13 + Pacotes 1/2/Dopamina - Godot 4.7.2 validation
 
 on:
   push:
@@ -6,6 +6,7 @@ on:
       - main
       - 'dev/checkpoint-**'
       - 'dev/pacote1-**'
+      - 'dev/pacote-**'
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -324,6 +325,20 @@ jobs:
           set -eo pipefail
           timeout 120s godot --headless --path . --script res://tests/integration/test_hub_jardim.gd 2>&1 | tee /tmp/hub-jardim.log
           if grep -Eq 'SCRIPT ERROR:|Parse Error:|Compile Error:|ERROR:|HUB JARDIM FAIL:' /tmp/hub-jardim.log; then exit 1; fi
+
+      - name: Pacote Dopamina rules, juice caps and pentatonic pop
+        shell: bash
+        run: |
+          set -eo pipefail
+          timeout 90s godot --headless --path . --script res://tests/unit/test_dopamina.gd 2>&1 | tee /tmp/dopamina-unit.log
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Compile Error:|ERROR:|DOPAMINA UNIT FAIL:' /tmp/dopamina-unit.log; then exit 1; fi
+
+      - name: Pacote Dopamina explosion, counter and boss title in the real stage
+        shell: bash
+        run: |
+          set -eo pipefail
+          timeout 120s godot --headless --path . --script res://tests/integration/test_dopamina_game.gd 2>&1 | tee /tmp/dopamina-game.log
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Compile Error:|ERROR:|DOPAMINA STAGE FAIL:' /tmp/dopamina-game.log; then exit 1; fi
 
       - name: Windows Desktop export preset validation
         shell: bash
