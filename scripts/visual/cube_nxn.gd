@@ -13,8 +13,9 @@ func _init(size: int = 4) -> void:
     order = clampi(size, 4, 5)
     physical_spacing = 1.14 / float(order)
     physical_cell = physical_spacing * 0.948
-    physical_sticker = physical_cell * 0.83
-    physical_sticker_depth = physical_cell * 0.037
+    # Pacote Dopamina: adesivo maior e mais espesso, bevel generoso.
+    physical_sticker = physical_cell * 0.885
+    physical_sticker_depth = physical_cell * 0.062
 
 func _new_puzzle():
     return NxState.new(order)
@@ -28,15 +29,15 @@ func _grid_step() -> float:
 
 func _build_geometry() -> void:
     body_mesh = RoundedBox.make_mesh(Vector3.ONE * physical_cell,
-        physical_cell * 0.070, 2)
+        physical_cell * 0.115, 2)
     sticker_mesh = RoundedBox.make_mesh(
         Vector3(physical_sticker, physical_sticker, physical_sticker_depth),
-        physical_sticker_depth * 0.23, 1
+        physical_sticker_depth * 0.42, 2
     )
-    var body_material := _material(Color("#172436"), 0.37)
+    var body_material := gloss_material(Color("#10182b"), 0.55, 0.30, 0.34)
     var stickers := {}
     for face in COLORS:
-        stickers[face] = _material(COLORS[face], 0.28)
+        stickers[face] = _material(COLORS[face], 0.15)
     var outer := order - 1
     for id in puzzle.pieces:
         var home: Vector3i = puzzle.pieces[id]["position"]
@@ -94,7 +95,7 @@ func rotate_slice(face: String, turns: int, layer: int,
     assembly.add_child(pivot)
     for id in selected:
         cubies[id].reparent(pivot, true)
-    var tween := create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+    var tween := create_tween().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
     tween.tween_property(pivot, "quaternion",
         Quaternion(Vector3(axis), float(turns) * PI * 0.5), maxf(0.001, duration))
     await tween.finished

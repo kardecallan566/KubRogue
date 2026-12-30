@@ -43,6 +43,10 @@ func _run() -> void:
     check(director.scramble_depth("golden", 2) >= 3, "golden is still a real 2x2")
     check(Visuals.is_special("golden") and Visuals.is_special("armored"),
         "both special variants are visibly distinct")
-    check(not Visuals.is_special("elite"), "boss untouched")
+    # Pacote Dopamina: elite/mestre/tita ganharam presenca maior
+    # (halo, aura, rotulo) — o chefe nao e mais intocado.
+    check(Visuals.is_special("elite") and Visuals.is_special("master4")
+        and Visuals.is_special("master5"),
+        "elite/mestre/tita com presenca especial")
     print("KubRogue C7 special cubes unit: %d failures" % failures)
     quit(0 if failures == 0 else 1)
