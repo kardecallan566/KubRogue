@@ -16,7 +16,7 @@ extends Node
 ## is much cheaper than
 ## evaluating every voice for every sample of the loop.
 const RATE := 22050
-const POLYPHONY := 6
+const POLYPHONY := 8
 const CROSSFADE_SECONDS := 0.8
 ## Every theme is normalized to this RMS (perceived loudness) unless the
 ## peak ceiling would be exceeded, so switching phases never jumps volume.
@@ -79,6 +79,32 @@ var _explosion_cache: Dictionary = {}
 var _prewarm_queue: Array[String] = []
 var _prewarm_task := -1
 var _prewarm_result: Dictionary = {}
+## Refino de mixagem (30/12/2026): ganho relativo por SFX em dB.
+## Antes todos tocavam no mesmo ganho de voz (picos classicos ~0,36,
+## novos normalizados a 0,45, pop 0,52, explosao ate 0,79, moeda
+## 0,34) — tap competia com bomba e moeda embolava em sequencia.
+## Agora: UI sussurra, recompensa fala, momento grande manda.
+const SFX_GAIN_DB := {
+    "tap": -7.0, "turn": -4.0, "spawn": -5.0, "coins": -6.0,
+    "solved": -2.0, "wave": -3.0, "level": -2.0, "elite": -1.0,
+    "error": -4.0, "victory": 0.0,
+    "fugitive_lock": -4.0, "shield_crack": -5.0, "shield_break": 0.0,
+    "weak_point": -2.0, "split": -2.0, "event": -3.0,
+    "freeze": -3.0, "bomb": 1.0, "mirror": -4.0, "magnet": -5.0,
+    "slime_gulp": -3.0, "slime_ready": -2.0, "slime_hire": -1.0,
+    "slime_sleep": -6.0, "unlock": 0.0, "mutator": -4.0,
+    "achievement": -1.0, "star": -5.0, "tree_buy": -3.0,
+}
+## Momentos grandes abaixam a musica por um instante (ducking).
+const DUCK_KINDS := {
+    "victory": [-3.5, 0.7], "unlock": [-3.5, 0.6],
+    "achievement": [-3.0, 0.5], "bomb": [-4.0, 0.55],
+    "shield_break": [-2.5, 0.4], "level": [-2.5, 0.45],
+}
+var _voice_gain_db: Array[float] = []
+var _duck_gain := 1.0
+var _duck_target := 1.0
+var _duck_hold := 0.0
 
 func _ready() -> void:
     var boot_start := Time.get_ticks_msec()
@@ -97,6 +123,7 @@ func _ready() -> void:
         voice.name = "SFX_%d" % i
         add_child(voice)
         voices.append(voice)
+        _voice_gain_db.append(0.0)
     for kind in SFX_KINDS:
         effects[kind] = _synthesize_effect(kind)
     music_player.stream = synthesize_theme(_current_theme)
@@ -332,6 +359,17 @@ func _finish_fade() -> void:
 
 func _process(delta: float) -> void:
     var busy := _poll_prewarm()
+    if _duck_hold > 0.0:
+        _duck_hold -= delta
+        busy = true
+    else:
+        _duck_target = 1.0
+    if absf(_duck_gain - _duck_target) > 0.002:
+        var rate := 14.0 if _duck_target < _duck_gain else 3.2
+        _duck_gain = lerpf(_duck_gain, _duck_target,
+            clampf(delta * rate, 0.0, 1.0))
+        _apply_volumes()
+        busy = true
     if _fade_t >= 0.0:
         _fade_t = minf(_fade_t + delta / CROSSFADE_SECONDS, 1.0)
         _player_gain[_fade_from] = cos(_fade_t * PI * 0.5)
@@ -365,7 +403,7 @@ func refresh_volumes() -> void:
 
 func _apply_volumes() -> void:
     var muted := _music_volume <= 0.001
-    var base := _music_volume * 0.45
+    var base := _music_volume * 0.45 * _duck_gain
     for player in _players:
         var gain := float(_player_gain.get(player, 0.0))
         player.volume_db = linear_to_db(maxf(base * gain, 0.0001))
@@ -373,35 +411,67 @@ func _apply_volumes() -> void:
     if intensity_player != null:
         intensity_player.volume_db = linear_to_db(maxf(base * 0.9 * _intensity_current, 0.0001))
         intensity_player.stream_paused = muted
-    for voice in voices:
-        voice.volume_db = linear_to_db(maxf(_effects_volume * 0.65, 0.0001))
+    for i in range(voices.size()):
+        var voice := voices[i]
+        var gain_db := _voice_gain_db[i] if i < _voice_gain_db.size() else 0.0
+        voice.volume_db = linear_to_db(maxf(_effects_volume * 0.65, 0.0001)) \
+            + gain_db
         # A not-yet-playing AudioStreamPlayer does not preserve stream_paused.
         # Actual SFX mute is gain -80 dB plus play_sfx() skipping new events.
 
 func play_sfx(kind: String) -> void:
     if not effects.has(kind):
         return
-    _play_stream(effects[kind])
+    var duck: Array = DUCK_KINDS.get(kind, [0.0, 0.0])
+    _play_stream(effects[kind], float(SFX_GAIN_DB.get(kind, 0.0)),
+        float(duck[0]), float(duck[1]))
+
+
+## Abaixa a musica (ducking) por um instante para o momento grande.
+func duck_music(db: float, seconds: float) -> void:
+    if db >= 0.0 or seconds <= 0.0:
+        return
+    _duck_target = minf(_duck_target, pow(10.0, db / 20.0))
+    _duck_hold = maxf(_duck_hold, seconds)
+    set_process(true)
+
+
+func duck_gain() -> float:
+    return _duck_gain
 
 ## Volume das configuracoes manda em tudo: mudo de efeitos cala
 ## tambem pop/explosao/tilintar, e o ganho das vozes e o mesmo.
-func _play_stream(stream: AudioStreamWAV) -> void:
+func _play_stream(stream: AudioStreamWAV, gain_db: float = 0.0,
+        duck_db: float = 0.0, duck_seconds: float = 0.0) -> void:
     if stream == null or voices.is_empty() or muted_for_test:
         return
     var progress := get_node_or_null("/root/KubeSession")
     if progress != null and not progress.data.is_empty():
         if float(progress.data["settings"].get("effects_volume", 0.85)) <= 0.001:
             return
-    var voice := voices[voice_index]
-    voice_index = (voice_index + 1) % voices.size()
+    # Voz livre primeiro: sequencia de moedas nao rouba o pop.
+    var chosen := -1
+    for offset in range(voices.size()):
+        var candidate := (voice_index + offset) % voices.size()
+        if not voices[candidate].playing:
+            chosen = candidate
+            break
+    if chosen < 0:
+        chosen = voice_index
+    voice_index = (chosen + 1) % voices.size()
+    _voice_gain_db[chosen] = gain_db
+    var voice := voices[chosen]
+    voice.volume_db = linear_to_db(maxf(_effects_volume * 0.65, 0.0001)) \
+        + gain_db
     voice.stop()
     voice.stream = stream
     voice.play()
+    duck_music(duck_db, duck_seconds)
 
 ## Pop de resolucao: o tom sobe a escala pentatonica com o combo
 ## (DopamineRules.pop_midi), entao encadear cubos vira melodia.
 func play_pop(combo: int, value: int = 10) -> void:
-    _play_stream(pop_stream(combo, value))
+    _play_stream(pop_stream(combo, value), -1.0)
 
 func pop_stream(combo: int, value: int = 10) -> AudioStreamWAV:
     var midi := DopamineRules.pop_midi(combo)
@@ -414,7 +484,10 @@ func pop_stream(combo: int, value: int = 10) -> AudioStreamWAV:
 ## Explosao maior para cubo caro: tier 0 e um estalo curto, tier 3
 ## (elite/mestre/tita) e um boom com rumble.
 func play_explosion(value: int) -> void:
-    _play_stream(explosion_stream(value))
+    var tier := DopamineRules.tier_for_value(value)
+    _play_stream(explosion_stream(value), 0.0,
+        -4.0 if tier >= 2 else (-2.5 if tier == 1 else 0.0),
+        0.55 if tier >= 2 else 0.35)
 
 func explosion_stream(value: int) -> AudioStreamWAV:
     var tier := DopamineRules.tier_for_value(value)
@@ -424,7 +497,7 @@ func explosion_stream(value: int) -> AudioStreamWAV:
 
 ## Tilintar de cada moeda chegando na pilula, subindo com o indice.
 func play_coin_tink(index: int) -> void:
-    _play_stream(coin_stream(index))
+    _play_stream(coin_stream(index), -7.0)
 
 func coin_stream(index: int) -> AudioStreamWAV:
     var midi := DopamineRules.coin_midi(index)
@@ -826,6 +899,13 @@ func _render_jardim() -> PackedFloat32Array:
         if bar >= 8:
             _mix(buffer, _cached_wave(cache, "shaker", 0, 0.09),
                 _at(float(step) * eighth + eighth * 0.5), 0.035)
+    # Passarinhos do jardim: dois sininhos agudos a cada 4 compassos.
+    for bar in [2, 6, 10, 14]:
+        var chirp_at := float(bar) * beat * 4.0 + beat * 2.5
+        _mix(buffer, _cached_wave(cache, "bell", 91, 0.30),
+            _at(chirp_at), 0.035)
+        _mix(buffer, _cached_wave(cache, "bell", 93, 0.30),
+            _at(chirp_at + eighth * 0.5), 0.028)
     for beat_index in range(64):
         var start := _at(float(beat_index) * beat)
         var root := int(JARDIM_CHORDS[beat_index / 4][0]) - 24
@@ -870,6 +950,9 @@ func _render_oficina() -> PackedFloat32Array:
             _mix(buffer, _cached_chord(cache, "stab", OFICINA_CHORDS[bar], eighth * 0.6), start, 0.045)
         var bass_note := int(OFICINA_BASS[bar]) + int(OFICINA_BASS_PATTERN[step_in_bar])
         _mix(buffer, _cached_wave(cache, "bass", bass_note, eighth), start, 0.21)
+        if note >= 0 and bar >= 4:
+            _mix(buffer, _cached_wave(cache, "square", note + 12,
+                eighth * 0.5), start + _at(eighth * 0.5), 0.035)
         if step_in_bar in [0, 3, 6]:
             var clank_note := 98 if (step_in_bar + bar) % 2 == 0 else 95
             _mix(buffer, _cached_wave(cache, "clank", clank_note, 0.1), start, 0.075)
@@ -892,6 +975,10 @@ func _render_oficina() -> PackedFloat32Array:
     for bar in range(8):
         _mix(buffer, _cached_wave(cache, "kick", 0, 0.2),
             _at((float(bar) * 4.0 + 3.5) * beat), 0.20)
+        # Bigorna assinando o fim dos compassos pares.
+        if bar % 2 == 1:
+            _mix(buffer, _cached_wave(cache, "clank", 105, 0.22),
+                _at((float(bar) * 4.0 + 3.75) * beat), 0.085)
     return buffer
 
 ## Crepusculo Magico: calm night loop at 84 BPM. Swelling minor pads, sparse
@@ -936,6 +1023,15 @@ func _render_crepusculo() -> PackedFloat32Array:
         if note >= 0:
             _mix(buffer, _cached_wave(cache, "bell", note, beat * 2.2),
                 _at(float(step) * eighth), 0.24)
+    # Coruja ao longe (dois sinos graves) + brilho de vaga-lume.
+    for bar in [3, 7]:
+        var owl_at := float(bar) * bar_seconds + beat * 2.0
+        _mix(buffer, _cached_wave(cache, "bell", 57, beat * 1.4),
+            _at(owl_at), 0.10)
+        _mix(buffer, _cached_wave(cache, "bell", 57, beat * 1.8),
+            _at(owl_at + beat * 0.75), 0.085)
+    _mix(buffer, _cached_wave(cache, "bell", 88, beat),
+        _at(5.0 * bar_seconds + beat * 3.5), 0.045)
     return buffer
 
 # ----------------------------------------------------------------------- SFX

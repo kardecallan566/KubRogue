@@ -16,7 +16,7 @@ func _run() -> void:
     var sound = get_root().get_node("KubeAudio")
     # Pacote 2: ten original SFX plus ten for mechanics/cards.
     check(sound.effects.size() == 29, "all 29 procedural SFX generated (20 + 4 slimes + 2 pacote3 + 3 pacote35)")
-    check(sound.voices.size() == 6, "voice pool bounded")
+    check(sound.voices.size() == 8, "voice pool bounded (refino: 6 -> 8 vozes, moeda nao rouba o pop)")
     check(sound.music_player.stream != null, "looping music synthesized")
     check(sound.music_player.stream.loop_mode == AudioStreamWAV.LOOP_FORWARD, "music actually loops")
     # Pacote 2: the hub/garden theme grew from 8 to 16 bars at 132 BPM.
