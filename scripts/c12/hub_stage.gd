@@ -11,6 +11,10 @@ const FontService = preload("res://scripts/fases/font_service.gd")
 const MetaRules = preload("res://scripts/pacote3/meta_rules.gd")
 const MetaScript = preload("res://scripts/pacote3/meta_service.gd")
 const Juice = preload("res://scripts/dopamina/juice_layer.gd")
+## Pacote 3.5: conquistas + arvore de progressao.
+const ProgressRules = preload("res://scripts/pacote35/progress_rules.gd")
+const ProgressWidgets = preload("res://scripts/pacote35/progress_widgets.gd")
+const TreeView = preload("res://scripts/pacote35/tree_view.gd")
 ## Explicit script dependency so 'godot .' works with a fresh .godot/ cache.
 ## The autoload is still registered as /root/KubeSession in project.godot.
 const ProgressScript = preload("res://scripts/c4/progress_service.gd")
@@ -52,6 +56,14 @@ var celebration_title: Label
 var celebration_detail: Label
 var hub_juice: Juice
 var _celebrating_id := ""
+## Pacote 3.5: Estrelas, arvore e conquistas.
+var stars_label: Label
+var tree_view: TreeView
+var tree_detail_title: Label
+var tree_detail_body: Label
+var tree_buy_button: Button
+var tree_stars_label: Label
+var _tree_selected := ""
 
 func _ready() -> void:
     # Pacote 2: hub volta ao tema neutro/alegre, sem intensidade.
@@ -523,13 +535,51 @@ func _build_ui() -> void:
     next_unlock_detail = _hub_label(unlock_column, "", 13,
         Color("#737a6d"), false)
     next_unlock_detail.name = "NextUnlockDetail"
-    var collection_button := _button(unlock_column, "COLEÇÃO ▸",
-        _show_collection, 150)
+    var meta_buttons := HBoxContainer.new()
+    meta_buttons.add_theme_constant_override("separation", 8)
+    unlock_column.add_child(meta_buttons)
+    var collection_button := _button(meta_buttons, "COLEÇÃO ▸",
+        func(): _show_collection(false), 118)
     collection_button.name = "CollectionButton"
-    collection_button.custom_minimum_size = Vector2(150, 30)
-    collection_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+    collection_button.custom_minimum_size = Vector2(118, 30)
     collection_button.set_meta("arcade_variant", "gold")
     VisualTheme.apply(collection_button)
+    var tree_button := _button(meta_buttons, "🌳 ÁRVORE",
+        _show_tree, 118)
+    tree_button.name = "TreeButton"
+    tree_button.custom_minimum_size = Vector2(118, 30)
+    tree_button.set_meta("arcade_variant", "teal")
+    VisualTheme.apply(tree_button)
+    var ach_button := _button(meta_buttons, "🏅 CONQUISTAS",
+        func(): _show_collection(true), 118)
+    ach_button.name = "AchievementsButton"
+    ach_button.custom_minimum_size = Vector2(118, 30)
+    ach_button.set_meta("arcade_variant", "blue")
+    VisualTheme.apply(ach_button)
+    # Pilula de Estrelas (moeda da arvore) sob a pilula de moedas.
+    var stars_pill := PanelContainer.new()
+    stars_pill.name = "StarsPill"
+    stars_pill.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+    stars_pill.offset_left = -252
+    stars_pill.offset_right = -22
+    stars_pill.offset_top = 86
+    stars_pill.offset_bottom = 132
+    stars_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    stars_pill.add_theme_stylebox_override("panel",
+        _pill_style(Color(0.36, 0.24, 0.04, 0.82), Color("#ffd75e")))
+    add_child(stars_pill)
+    var stars_row := HBoxContainer.new()
+    stars_row.add_theme_constant_override("separation", 8)
+    stars_row.alignment = BoxContainer.ALIGNMENT_CENTER
+    stars_pill.add_child(stars_row)
+    var star_icon = ProgressWidgets.StarIcon.new()
+    star_icon.name = "StarIcon"
+    star_icon.custom_minimum_size = Vector2(30, 30)
+    stars_row.add_child(star_icon)
+    stars_label = _hub_label(stars_row, "", 20, Color.WHITE)
+    stars_label.name = "StarsLabel"
+    stars_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+    stars_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 
     dialog_dim = ColorRect.new()
     dialog_dim.name = "ModalBackdrop"
@@ -618,6 +668,8 @@ func _refresh() -> void:
     if wallet_label == null:
         return
     wallet_label.text = "%d MOEDAS" % session.balance()
+    if stars_label != null and meta != null:
+        stars_label.text = "%d ESTRELAS" % meta.stars_balance()
     var rec: Dictionary = session.data["records"]
     records_label.text = "Onda %d/10    ·    Cubos %d    ·    Combo %d" % [
         rec["best_wave"], rec["best_solved"], rec["best_combo"]
@@ -671,6 +723,7 @@ func _open_modal() -> void:
     VisualTheme.apply(dialog_center)
     dialog_dim.visible = true
     dialog_center.visible = true
+    modal_scroll.scroll_vertical = 0
 
 func _close_modal() -> void:
     dialog_dim.visible = false
@@ -769,6 +822,12 @@ func _show_play_modes() -> void:
         _phase_card(phases, phase)
     _refresh_phase_buttons()
     _build_mutator_picker()
+    if meta != null and not meta.tree_nodes.is_empty():
+        var tree_lines := ProgressRules.bonus_summary(meta.tree_nodes)
+        var tree_label := _label(dialog_box,
+            "🌳 ÁRVORE ATIVA: " + " · ".join(tree_lines), 13)
+        tree_label.name = "TreeSummary"
+        tree_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     var choices := HBoxContainer.new()
     choices.name = "ModeCards"
     choices.add_theme_constant_override("separation", 14)
@@ -883,7 +942,7 @@ func _refresh_mutator_picker() -> void:
         VisualTheme.apply(dialog_center)
 
 ## Pacote 3: tela de colecao da trilha de desbloqueios.
-func _show_collection() -> void:
+func _show_collection(achievements_first: bool = false) -> void:
     _clear_modal()
     _set_modal_dimensions(920, 560)
     var heading := _label(dialog_box, "★  COLEÇÃO DE DESBLOQUEIOS", 25)
@@ -926,8 +985,182 @@ func _show_collection() -> void:
         _label(column, "DESBLOQUEADO" if owned else "%d/%d · %s" % [
             progress, int(entry["goal"]),
             MetaRules.requirement_text(entry)], 12)
+    # Pacote 3.5: conquistas com medalha desenhada, data e progresso.
+    var ach_heading := _label(dialog_box, "🏅  CONQUISTAS", 25)
+    ach_heading.name = "AchievementsTitle"
+    var ach_owned := meta.achievements.size() if meta != null else 0
+    _label(dialog_box,
+        "%d / %d CONQUISTAS  ·  ★ %d Estrelas livres para a árvore" % [
+            ach_owned, ProgressRules.ACHIEVEMENTS.size(),
+            meta.stars_balance() if meta != null else 0], 15)
+    var ach_gallery := GridContainer.new()
+    ach_gallery.name = "AchievementGallery"
+    ach_gallery.columns = 2
+    ach_gallery.add_theme_constant_override("h_separation", 12)
+    ach_gallery.add_theme_constant_override("v_separation", 12)
+    dialog_box.add_child(ach_gallery)
+    for entry in ProgressRules.ACHIEVEMENTS:
+        var id := String(entry["id"])
+        var owned: bool = meta != null and meta.has_achievement(id)
+        var panel := PanelContainer.new()
+        panel.name = "Achievement_" + id
+        panel.custom_minimum_size = Vector2(410, 104)
+        panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+        panel.set_meta("skill_category",
+            "Moedas" if owned else "Controle")
+        ach_gallery.add_child(panel)
+        var row := HBoxContainer.new()
+        row.add_theme_constant_override("separation", 10)
+        panel.add_child(row)
+        var medal = ProgressWidgets.MedalIcon.new()
+        medal.name = "Medal"
+        medal.custom_minimum_size = Vector2(58, 72)
+        medal.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+        medal.setup(String(entry["tier"]), owned, String(entry["icon"]))
+        row.add_child(medal)
+        var column := VBoxContainer.new()
+        column.add_theme_constant_override("separation", 3)
+        column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+        row.add_child(column)
+        var title := _label(column, "%s  ·  %s +%d★" % [
+            String(entry["name"]),
+            String(ProgressRules.TIER_NAMES[String(entry["tier"])]),
+            ProgressRules.stars_of(entry)], 16)
+        title.name = "Title"
+        _label(column, String(entry["detail"]), 13)
+        if owned:
+            _label(column, "✓ Conquistada em %s" % String(
+                meta.achievements.get(id, "")), 12)
+        else:
+            var progress := 0
+            if meta != null:
+                progress = ProgressRules.achievement_progress(
+                    entry, meta.stats)
+            _label(column, "%d/%d · %s" % [progress,
+                int(entry["goal"]), String(entry["category"])], 12)
     _button(dialog_box, "VOLTAR", _close_modal, 210)
     _open_modal()
+    if achievements_first:
+        await get_tree().process_frame
+        modal_scroll.scroll_vertical = int(ach_heading.position.y)
+
+
+## Pacote 3.5: tela da arvore de progressao.
+func _show_tree() -> void:
+    _clear_modal()
+    _set_modal_dimensions(1080, 600)
+    var heading := _label(dialog_box, "🌳  ÁRVORE DE PROGRESSÃO", 25)
+    heading.name = "Title"
+    heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    tree_stars_label = _label(dialog_box, "", 16)
+    tree_stars_label.name = "TreeStars"
+    tree_stars_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    var row := HBoxContainer.new()
+    row.add_theme_constant_override("separation", 14)
+    dialog_box.add_child(row)
+    tree_view = TreeView.new()
+    tree_view.name = "TreeView"
+    tree_view.custom_minimum_size = Vector2(700, 420)
+    tree_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    row.add_child(tree_view)
+    tree_view.node_selected.connect(_on_tree_node_selected)
+    var side := VBoxContainer.new()
+    side.custom_minimum_size = Vector2(260, 0)
+    side.add_theme_constant_override("separation", 8)
+    row.add_child(side)
+    tree_detail_title = _label(side, "Toque num nó", 20)
+    tree_detail_title.name = "TreeDetailTitle"
+    tree_detail_body = _label(side,
+        "Conquistas pagam Estrelas. Gaste nos galhos do seu jeito: "
+        + "fechar um galho inteiro custa 27★ e há 43★ no jogo, "
+        + "então escolha sua build. Resetar é grátis.", 14)
+    tree_detail_body.name = "TreeDetailBody"
+    tree_buy_button = _button(side, "COMPRAR", _buy_tree_node, 240)
+    tree_buy_button.name = "TreeBuyButton"
+    tree_buy_button.disabled = true
+    var reset_button := _button(side, "↻ RESETAR ÁRVORE (GRÁTIS)",
+        _reset_tree, 240)
+    reset_button.name = "TreeResetButton"
+    reset_button.set_meta("arcade_variant", "red")
+    _button(dialog_box, "VOLTAR", _close_modal, 210)
+    _refresh_tree()
+    _open_modal()
+    if _tree_selected.is_empty():
+        _on_tree_node_selected("mao_1")
+    else:
+        _on_tree_node_selected(_tree_selected)
+
+
+func _refresh_tree() -> void:
+    if meta == null or tree_view == null:
+        return
+    tree_view.setup(meta.tree_nodes, meta.stars_balance())
+    tree_view.select(_tree_selected)
+    tree_stars_label.text = "★ %d Estrelas livres  ·  %d/%d nós comprados" % [
+        meta.stars_balance(), meta.tree_nodes.size(),
+        ProgressRules.NODES.size()]
+
+
+func _on_tree_node_selected(id: String) -> void:
+    _tree_selected = id
+    var entry := ProgressRules.node_by_id(id)
+    if entry.is_empty() or meta == null:
+        return
+    var branch := ProgressRules.branch_by_id(String(entry["branch"]))
+    var owned := meta.tree_nodes.has(id)
+    var buyable := ProgressRules.node_buyable(
+        id, meta.tree_nodes, meta.stars_balance())
+    tree_detail_title.text = "%s %s" % [String(entry["icon"]),
+        String(entry["name"])]
+    var requirement := ProgressRules.node_requirement(id)
+    var status := "✓ Comprado — bônus ativo em toda partida."
+    if not owned and not requirement.is_empty() \
+            and not meta.tree_nodes.has(requirement):
+        status = "🔒 Compre %s antes." % String(
+            ProgressRules.node_by_id(requirement)["name"])
+    elif not owned and not buyable:
+        status = "Faltam Estrelas: ganhe conquistas para juntar %d★." \
+            % int(entry["cost"])
+    elif not owned:
+        status = "Pronto para comprar por %d★." % int(entry["cost"])
+    tree_detail_body.text = "Galho %s · camada %d\n%s\n\n%s" % [
+        String(branch["name"]), int(entry["layer"]),
+        String(entry["detail"]), status]
+    tree_buy_button.text = "✓ COMPRADO" if owned \
+        else "COMPRAR POR ★ %d" % int(entry["cost"])
+    tree_buy_button.disabled = not buyable
+    tree_view.select(id)
+    get_node("/root/KubeAudio").play_sfx("tap")
+
+
+func _buy_tree_node() -> void:
+    if meta == null or _tree_selected.is_empty():
+        return
+    if not meta.buy_node(_tree_selected):
+        get_node("/root/KubeAudio").play_sfx("error")
+        return
+    get_node("/root/KubeAudio").play_sfx("tree_buy")
+    get_node("/root/KubeAudio").play_sfx("star")
+    _refresh_tree()
+    _on_tree_node_selected(_tree_selected)
+    tree_view.trigger_pulse(_tree_selected)
+    if hub_juice != null and not bool(session.data["settings"].get(
+            "reduced_particles", false)):
+        hub_juice.explode(Vector2(500, 300), 50, 3)
+        hub_juice.confetti_rain(30)
+    _refresh()
+
+
+func _reset_tree() -> void:
+    if meta == null:
+        return
+    var refunded := meta.reset_tree()
+    get_node("/root/KubeAudio").play_sfx("mutator")
+    _refresh_tree()
+    _on_tree_node_selected(_tree_selected)
+    tree_detail_body.text += "\n\nÁrvore resetada: %d★ devolvidas." \
+        % refunded
+    _refresh()
 
 ## Pacote 3: celebracao elastica com confete ao desbloquear.
 func _maybe_show_celebration() -> void:

@@ -11,6 +11,11 @@ const STAT_KEYS := [
     "runs", "wins", "best_wave", "total_cubes", "total_coins",
     "daily_days", "slime_hires", "slime_collects", "mutator_runs",
     "best_combo", "fevers",
+    # Pacote 3.5: conquistas (chefes, fases, mutador vitorioso,
+    # equipe de slimes, sequencia do desafio diario).
+    "bosses", "wins_jardim", "wins_oficina", "wins_crepusculo",
+    "mutator_wins", "mutator2_wins", "slime_team_best",
+    "slime_level_best", "daily_streak_best",
 ]
 
 const METRIC_LABELS := {
@@ -25,6 +30,15 @@ const METRIC_LABELS := {
     "mutator_runs": "partidas com mutador",
     "best_combo": "melhor combo",
     "fevers": "Fevers ativados",
+    "bosses": "chefes derrotados",
+    "wins_jardim": "vitórias no Jardim Vivo",
+    "wins_oficina": "vitórias na Oficina Arcade",
+    "wins_crepusculo": "vitórias no Crepúsculo Mágico",
+    "mutator_wins": "vitórias com mutador",
+    "mutator2_wins": "vitórias com 2 mutadores",
+    "slime_team_best": "maior equipe de slimes",
+    "slime_level_best": "maior nível de slime",
+    "daily_streak_best": "maior sequência do Desafio do Dia",
 }
 
 ## Trilha em ordem de curva: primeiro desbloqueio na 1a partida

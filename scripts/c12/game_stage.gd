@@ -34,6 +34,9 @@ const SlimeTeam = preload("res://scripts/ajudantes/slime_team.gd")
 const SlimeLayer = preload("res://scripts/ajudantes/slime_layer.gd")
 const MetaRules = preload("res://scripts/pacote3/meta_rules.gd")
 const MetaScript = preload("res://scripts/pacote3/meta_service.gd")
+## Pacote 3.5: conquistas + arvore de progressao.
+const ProgressRules = preload("res://scripts/pacote35/progress_rules.gd")
+const ProgressWidgets = preload("res://scripts/pacote35/progress_widgets.gd")
 const ACTION_INTERVAL := 0.34
 const ROTATION_DURATION := 0.26
 const TARGET_RADIUS := 0.95
@@ -182,6 +185,15 @@ var mutator_label: Label
 var _meta_run_recorded := false
 var _meta_partial_recorded := false
 var new_unlocks_run: Array[String] = []
+## Pacote 3.5: bonus da arvore, conquistas da run e toast.
+var tree_bonus: Dictionary = ProgressRules.bonuses_for([])
+var new_achievements_run: Array[String] = []
+var achievement_toast: PanelContainer
+var achievement_toast_title: Label
+var achievement_toast_detail: Label
+var achievement_medal: Control
+var _toast_queue: Array[String] = []
+var _toast_busy := false
 var weak_timer := 0.0
 var weak_target_id := -1
 var weak_until := 0.0
@@ -361,6 +373,11 @@ func _credit_bonus(amount: int, id_base: int) -> bool:
     message_label.text = "Falha ao salvar +%d moedas. Use 'Tentar salvar'." % amount
     return false
 
+func _weak_coins() -> int:
+    return Mechanics.WEAK_POINT_COINS \
+        + int(tree_bonus.get("weak_coins_bonus", 0))
+
+
 func _collect_weak_point() -> void:
     if weak_target_id < 0 or not actors.has(weak_target_id):
         return
@@ -368,14 +385,14 @@ func _collect_weak_point() -> void:
     var root: Node3D = item["root"]
     _clear_weak_point()
     weak_timer = 0.0
-    if _credit_bonus(Mechanics.WEAK_POINT_COINS, 6000):
+    if _credit_bonus(_weak_coins(), 6000):
         _slime_gain(slime_team.on_weak_point())
         _sound("weak_point")
         _spark(root.position + Vector3(0, 1.2, 0), "coins")
         if juice != null:
             juice.floating_text(_screen_pos(root.position + Vector3(0, 1.2, 0)),
-                "+%d" % Mechanics.WEAK_POINT_COINS, 58)
-        message_label.text = "Ponto fraco atingido! +%d moedas." % Mechanics.WEAK_POINT_COINS
+                "+%d" % _weak_coins(), 58)
+        message_label.text = "Ponto fraco atingido! +%d moedas." % _weak_coins()
         _fly_coins(root.position, DopamineRules.scaled_count(6, _reduced_particles(), 2))
     _update_hud()
 
@@ -598,7 +615,7 @@ func _tick_mechanics(delta: float, ground: Variant) -> void:
                 (item["root"] as Node3D).add_child(weak_marker)
                 _hint("ponto_fraco",
                     "Ponto fraco brilhando! Clique no cubo marcado: +%d moedas." \
-                    % Mechanics.WEAK_POINT_COINS)
+                    % _weak_coins())
 
 func _spawn_trail_ghost(at: Vector3) -> void:
     if trail_ghosts.size() >= 30:
@@ -1096,6 +1113,48 @@ func _build_hud() -> void:
     juice = Juice.new()
     juice.name = "DopamineJuice"
     overlay.add_child(juice)
+    # Pacote 3.5: toast de conquista (canto superior direito, entra
+    # elastico, nao captura clique nem trava a partida).
+    achievement_toast = PanelContainer.new()
+    achievement_toast.name = "AchievementToast"
+    achievement_toast.custom_minimum_size = Vector2(330, 84)
+    achievement_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    var toast_style := StyleBoxFlat.new()
+    toast_style.bg_color = Color(1.0, 0.98, 0.90, 0.97)
+    toast_style.border_color = Color("#ffb703")
+    toast_style.set_border_width_all(3)
+    toast_style.border_width_bottom = 6
+    toast_style.set_corner_radius_all(20)
+    toast_style.content_margin_left = 14
+    toast_style.content_margin_right = 16
+    toast_style.content_margin_top = 10
+    toast_style.content_margin_bottom = 10
+    toast_style.shadow_color = Color(0.2, 0.14, 0.02, 0.35)
+    toast_style.shadow_size = 8
+    toast_style.shadow_offset = Vector2(0, 4)
+    achievement_toast.add_theme_stylebox_override("panel", toast_style)
+    var toast_row := HBoxContainer.new()
+    toast_row.add_theme_constant_override("separation", 10)
+    toast_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    achievement_toast.add_child(toast_row)
+    achievement_medal = ProgressWidgets.MedalIcon.new()
+    achievement_medal.name = "AchievementMedal"
+    achievement_medal.custom_minimum_size = Vector2(56, 64)
+    toast_row.add_child(achievement_medal)
+    var toast_column := VBoxContainer.new()
+    toast_column.add_theme_constant_override("separation", 1)
+    toast_column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    toast_row.add_child(toast_column)
+    achievement_toast_title = _add_label(toast_column, "", 15)
+    achievement_toast_title.name = "AchievementToastTitle"
+    achievement_toast_title.add_theme_color_override(
+        "font_color", Color("#b97a12"))
+    achievement_toast_detail = _add_label(toast_column, "", 17)
+    achievement_toast_detail.name = "AchievementToastDetail"
+    achievement_toast_detail.add_theme_color_override(
+        "font_color", Color("#39413a"))
+    achievement_toast.visible = false
+    overlay.add_child(achievement_toast)
     juice.coin_arrived.connect(_on_coin_arrived)
     juice.card_arrived.connect(_on_card_arrived)
     _apply_hud_styles()
@@ -1193,18 +1252,30 @@ func _refresh_slime_multipliers() -> void:
     if slime_layer != null:
         slime_layer.assemble_speed_multiplier = \
             (1.5 if _has_mutator("slimes_famintos") else 1.0) \
-            * build.slime_speed_multiplier()
+            * build.slime_speed_multiplier() \
+            * float(tree_bonus.get("slime_assemble_mult", 1.0))
     if slime_team != null:
         slime_team.drain_multiplier = \
-            2.0 if _has_mutator("slimes_famintos") else 1.0
+            (2.0 if _has_mutator("slimes_famintos") else 1.0) \
+            * float(tree_bonus.get("slime_drain_mult", 1.0))
+        slime_team.price_discount = \
+            float(tree_bonus.get("slime_price_discount", 0.0))
 
 func _refresh_workshop_discount() -> void:
     workshop.discount_rate = PhaseCatalog.workshop_discount(
         String(phase.get("id", "jardim"))) \
-        + build.workshop_discount_bonus()
+        + build.workshop_discount_bonus() \
+        + float(tree_bonus.get("workshop_discount", 0.0))
 
 ## Aplica os mutadores nos sistemas da run recem-criada.
 func _apply_mutators() -> void:
+    # Pacote 3.5: bonus permanentes da arvore valem em toda run.
+    tree_bonus = meta.tree_bonuses() if meta != null \
+        else ProgressRules.bonuses_for([])
+    build.offer_size = int(tree_bonus.get("offer_size", 3))
+    build.rerolls_remaining += int(tree_bonus.get("extra_rerolls", 0))
+    fever.duration_bonus = float(tree_bonus.get("fever_duration_bonus", 0.0))
+    fever.coin_bonus_extra = float(tree_bonus.get("fever_coin_bonus", 0.0))
     # Cartas da trilha so entram no pool desbloqueadas.
     build.allowed_cards.clear()
     for card in build.CARDS:
@@ -1217,7 +1288,8 @@ func _apply_mutators() -> void:
     fever.start_at = 3 if _has_mutator("combo_selvagem") \
         else FeverEngine.START_AT
     fever.combo_window = FeverEngine.COMBO_WINDOW \
-        + build.combo_window_bonus()
+        + build.combo_window_bonus() \
+        + float(tree_bonus.get("combo_window_bonus", 0.0))
     director.missed_penalty = 40 \
         if _has_mutator("estabilidade_fragil") else 25
     if _has_mutator("chuva_dourados"):
@@ -1247,6 +1319,7 @@ func _record_meta_finish(victory: bool) -> void:
         "combo": best_combo_in_run,
         "fevers": fever.activations,
         "mutators": active_mutators.size(),
+        "phase": String(phase.get("id", "")),
         "daily_date": challenge.active_date \
             if challenge.active_mode == "daily" else "",
     })
@@ -1264,6 +1337,55 @@ func _record_meta_partial() -> void:
     for id in fresh:
         if not new_unlocks_run.has(id):
             new_unlocks_run.append(id)
+
+## Pacote 3.5: conquistas novas viram toast elastico sem travar a
+## partida (mouse ignorado, fila com temporizacao) e entram no resumo.
+func _drain_achievement_toasts() -> void:
+    if meta == null:
+        return
+    for id in meta.drain_fresh_achievements():
+        if not new_achievements_run.has(id):
+            new_achievements_run.append(id)
+        _toast_queue.append(id)
+    _next_achievement_toast()
+
+
+func _next_achievement_toast() -> void:
+    if _toast_busy or _toast_queue.is_empty() \
+            or achievement_toast == null:
+        return
+    _toast_busy = true
+    var id: String = _toast_queue.pop_front()
+    var entry := ProgressRules.achievement_by_id(id)
+    if entry.is_empty():
+        _toast_busy = false
+        _next_achievement_toast()
+        return
+    achievement_medal.setup(String(entry["tier"]), true,
+        String(entry["icon"]))
+    achievement_toast_title.text = "★ CONQUISTA %s" % \
+        String(ProgressRules.TIER_NAMES[String(entry["tier"])]).to_upper()
+    achievement_toast_detail.text = "%s  ·  +%d Estrela(s)" % [
+        String(entry["name"]), ProgressRules.stars_of(entry)]
+    achievement_toast.visible = true
+    achievement_toast.modulate.a = 1.0
+    achievement_toast.position = Vector2(1280.0, 92.0)
+    _sound("achievement")
+    if juice != null and not _reduced_particles():
+        juice.confetti_rain(36)
+        juice.explode(Vector2(1080, 140), 40, 2)
+    var target_x := 1280.0 - achievement_toast.size.x - 22.0
+    var tween := create_tween()
+    tween.tween_property(achievement_toast, "position:x", target_x,
+        0.55).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
+    tween.tween_callback(func() -> void: _sound("star"))
+    tween.tween_interval(2.6)
+    tween.tween_property(achievement_toast, "modulate:a", 0.0, 0.4)
+    tween.tween_callback(func() -> void:
+        achievement_toast.visible = false
+        _toast_busy = false
+        _next_achievement_toast())
+
 
 # --- Pacote Ajudantes: slimes (regra fica aqui) ---
 
@@ -1356,6 +1478,7 @@ func _slime_collect(index: int) -> void:
         for unlock_id in meta.record_slime_collect():
             if not new_unlocks_run.has(unlock_id):
                 new_unlocks_run.append(unlock_id)
+        _drain_achievement_toasts()
     await _resolve_solved_actor(id, 0)
     action_locked = false
     if pending_credits.is_empty() and director.ready_to_finish():
@@ -1592,6 +1715,12 @@ func _buy_slime(slot: int) -> void:
         for unlock_id in meta.record_slime_hire():
             if not new_unlocks_run.has(unlock_id):
                 new_unlocks_run.append(unlock_id)
+    if meta != null:
+        var max_level := 0
+        for i in range(slime_team.count()):
+            max_level = maxi(max_level, slime_team.level(i))
+        meta.record_slime_team(slime_team.count(), max_level)
+        _drain_achievement_toasts()
     _sound("slime_hire")
     _sound("slime_gulp")
     if slime_layer != null:
@@ -1925,7 +2054,8 @@ func _choose_card(index: int) -> void:
             else Vector2(96, view.y - 52)
         juice.fly_card(card_from, card_to, card_color, "◆")
     fever.combo_window = FeverEngine.COMBO_WINDOW \
-        + build.combo_window_bonus()
+        + build.combo_window_bonus() \
+        + float(tree_bonus.get("combo_window_bonus", 0.0))
     _refresh_workshop_discount()
     _refresh_slime_multipliers()
     if chosen_id == "fome_slime":
@@ -2039,6 +2169,7 @@ func _return_hub() -> void:
     if director.is_finished():
         _record_meta_finish(
             director.phase == WaveRules.Phase.VICTORY)
+        _drain_achievement_toasts()
     else:
         _record_meta_partial()
     Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
@@ -2131,9 +2262,22 @@ func restart_run() -> void:
     _meta_run_recorded = false
     _meta_partial_recorded = false
     new_unlocks_run.clear()
+    new_achievements_run.clear()
+    _toast_queue.clear()
     _apply_mutators()
     routes.begin_run(run_seed)
     fever.begin_run()
+    # Pacote 3.5: nos grandes do topo da arvore.
+    if bool(tree_bonus.get("free_start_slime", false)) \
+            and slime_team != null and slime_team.add_free():
+        slime_layer.refresh_team()
+        if meta != null:
+            meta.record_slime_team(slime_team.count(), 1)
+            _drain_achievement_toasts()
+    if bool(tree_bonus.get("fever_head_start", false)):
+        fever.streak = maxi(1, fever.start_at / 2)
+        fever.last_solve_at = fever.clock
+        combo_streak = fever.streak
     event_scheduler = Mechanics.EventScheduler.new(run_seed)
     mechanics_rng.seed = run_seed * 31 + 7
     seen_hints.clear()
@@ -2328,9 +2472,10 @@ func _spawn_actor(ticket: Dictionary, p: Vector2, opts: Dictionary = {}) -> void
     }
     if Mechanics.shield_active(kind, director.wave_index):
         var shield := Mechanics.Shield.new()
-        shield.clicks_required = 5 \
+        shield.clicks_required = maxi(2, (5 \
             if _has_mutator("escudos_reforcados") \
-            else Mechanics.SHIELD_CLICKS
+            else Mechanics.SHIELD_CLICKS) \
+            + int(tree_bonus.get("shield_clicks_delta", 0)))
         var dome := MeshInstance3D.new()
         dome.name = "ShieldDome"
         var dome_mesh := SphereMesh.new()
@@ -2810,6 +2955,7 @@ func solve_actor_move(id: int) -> void:
     action_locked = true
     action_cooldown = maxf(0.16,
         ACTION_INTERVAL * (1.25 if _has_mutator("mao_lenta") else 1.0)
+        * float(tree_bonus.get("cooldown_mult", 1.0))
         * (1.0 - 0.08 * build.rank("pulso_agil")
             - progress.cooldown_reduction() - workshop.cooldown_reduction()))
     var grant_extra_move := build.record_action_bonus_move()
@@ -2939,11 +3085,22 @@ func _resolve_solved_actor(id: int, chain_depth: int) -> void:
         + progress.coin_bonus() + workshop.coin_bonus()
         + routes.coin_bonus(director.wave_index) + fever.coin_bonus()
         + PhaseCatalog.coin_bonus(String(phase.get("id", "jardim")))
-        + MetaRules.reward_bonus(active_mutators))
+        + MetaRules.reward_bonus(active_mutators)
+        + float(tree_bonus.get("coin_bonus", 0.0)))
     var reward: Dictionary = director.resolve_cube(id)
     if reward.is_empty():
         return
     item["awarded"] = true
+    if meta != null:
+        if bool(item.get("boss", false)):
+            meta.record_boss()
+        meta.note_provisional({
+            "total_cubes": int(meta.stats["total_cubes"]) \
+                + director.wallet.solved,
+            "best_combo": best_combo_in_run,
+            "fevers": int(meta.stats["fevers"]) + fever.activations,
+        })
+        _drain_achievement_toasts()
     if _has_mutator("relogio_apertado"):
         var xp_extra := int(round(float(reward["xp"]) * 0.30))
         if xp_extra > 0:
@@ -3014,7 +3171,7 @@ func _resolve_solved_actor(id: int, chain_depth: int) -> void:
         if froze_for > 0.0:
             message_label.text += " · ❄ relógio congelado %ds" % int(froze_for)
         if fever.active():
-            message_label.text += " · FEVER x%d  +20%% moedas" % combo_streak
+            message_label.text += " · FEVER x%d  +%d%% moedas" % [combo_streak, int(round(fever.coin_bonus() * 100.0))]
         # Chuva de moedas: moedas coletaveis (+5) ao redor do cubo resolvido,
         # somando com o evento de onda ate o teto do campo.
         var rain_count := build.rain_coins_per_solve()
@@ -3193,6 +3350,7 @@ func _finish_wave() -> void:
         _record_challenge_if_needed()
         _record_meta_finish(
             director.phase == WaveRules.Phase.VICTORY)
+        _drain_achievement_toasts()
     summary_title.text = "DERROTA" if director.phase == WaveRules.Phase.DEFEAT else (
         "VITÓRIA! 10 ONDAS!" if director.phase == WaveRules.Phase.VICTORY else "ONDA CONCLUÍDA"
     )
@@ -3219,6 +3377,16 @@ func _finish_wave() -> void:
         summary_body.text += "\n★ DESBLOQUEOU: %s (celebração na hub!)" % \
             " · ".join(unlock_names)
         _sound("unlock")
+    if director.is_finished() and not new_achievements_run.is_empty():
+        var ach_names: Array[String] = []
+        var ach_stars := 0
+        for ach_id in new_achievements_run:
+            var ach := ProgressRules.achievement_by_id(ach_id)
+            if not ach.is_empty():
+                ach_names.append(String(ach["name"]))
+                ach_stars += ProgressRules.stars_of(ach)
+        summary_body.text += "\n🏅 CONQUISTAS: %s (+%d Estrelas)" % [
+            " · ".join(ach_names), ach_stars]
     if bool(summary.get("act_break", false)) and director.phase == WaveRules.Phase.BETWEEN:
         summary_body.text += "\nMini-chefe vencido! Respiro do Ato 2: +%d estabilidade." % \
             int(summary.get("healed", 0))
@@ -3338,7 +3506,7 @@ func _update_hud() -> void:
     if fever_label != null and fever != null:
         if fever.active():
             fever_label.text = "✦ FEVER  ·  x%d" % fever.streak
-            fever_hint.text = "%.1f s  ·  +20%%" % fever.seconds_left()
+            fever_hint.text = "%.1f s  ·  +%d%%" % [fever.seconds_left(), int(round(fever.coin_bonus() * 100.0))]
             fever_bar.max_value = FeverEngine.FEVER_DURATION
             fever_bar.value = fever.seconds_left()
         else:
@@ -3402,6 +3570,11 @@ func _update_hud() -> void:
             Mechanics.WEAK_POINT_COINS)
         if build.offers_taken > 0:
             lines.append("Cartas: " + build.active_description())
+        if meta != null and not meta.tree_nodes.is_empty():
+            lines.append("Árvore de progressão (★ %d livres):" \
+                % meta.stars_balance())
+            for line in ProgressRules.bonus_summary(meta.tree_nodes):
+                lines.append("  🌳 " + line)
         details_label.text = "\n".join(lines)
     if focused_id >= 0 and actors.has(focused_id):
         var item: Dictionary = actors[focused_id]
@@ -3422,7 +3595,7 @@ func _update_hud() -> void:
             target_label.text += "  ·  TRAVADO!" if animation_clock < \
                 float(item.get("locked_until", 0.0)) else "  ·  FUGE! Clique p/ travar"
         if focused_id == weak_target_id:
-            target_label.text += "  ·  PONTO FRACO +%d" % Mechanics.WEAK_POINT_COINS
+            target_label.text += "  ·  PONTO FRACO +%d" % _weak_coins()
         if target_panel != null:
             target_panel.visible = true
     elif target_panel != null:

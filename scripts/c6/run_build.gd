@@ -18,14 +18,14 @@ func reroll_offer() -> bool:
     if fresh.is_empty():
         return false
     var shuffled: Array[String] = []
-    while shuffled.size() < 3 and not fresh.is_empty():
+    while shuffled.size() < offer_size and not fresh.is_empty():
         var idx := rng.randi_range(0, fresh.size() - 1)
         shuffled.append(fresh[idx])
         fresh.remove_at(idx)
     # At high ranks there may be fewer than 3 *new* skills available.
     # Fill remaining slots from previous offer, without duplicates.
     for id in previous:
-        if shuffled.size() >= 3:
+        if shuffled.size() >= offer_size:
             break
         if rank(id) < MAX_RANK and not shuffled.has(id):
             shuffled.append(id)

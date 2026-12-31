@@ -13,6 +13,8 @@ var last_error := ""
 ## e multiplicador de dreno do mutador Slimes Famintos.
 var allowed_colors: Array = []
 var drain_multiplier := 1.0
+## Pacote 3.5: desconto do no Contrato Amigo (soma ao da oficina).
+var price_discount := 0.0
 
 func _init() -> void:
     begin_run()
@@ -41,7 +43,7 @@ func is_sleeping(index: int) -> bool:
     return index < slimes.size() and bool(slimes[index]["sleeping"])
 
 func hire(progress: Node, run_earned: int, workshop: RefCounted) -> bool:
-    var cost := Rules.hire_price(count(), workshop.discount_rate)
+    var cost := Rules.hire_price(count(), workshop.discount_rate + price_discount)
     if cost < 0:
         last_error = "Equipe cheia: maximo de %d slimes." % Rules.MAX_SLIMES
         return false
@@ -56,11 +58,24 @@ func hire(progress: Node, run_earned: int, workshop: RefCounted) -> bool:
     last_error = ""
     return true
 
+## Pacote 3.5: slime gratis do no Slime de Estimacao.
+func add_free() -> bool:
+    if count() >= Rules.MAX_SLIMES:
+        return false
+    var color := int(saved_colors[count()]) if count() < saved_colors.size() \
+        else count()
+    if not allowed_colors.is_empty() and not allowed_colors.has(color):
+        color = int(allowed_colors[count() % allowed_colors.size()])
+    slimes.append({"level": 1, "color": wrapi(color, 0, Rules.COLORS.size()),
+        "energy": Rules.ENERGY_MAX, "sleeping": false})
+    return true
+
+
 func upgrade(index: int, progress: Node, run_earned: int,
         workshop: RefCounted) -> bool:
     if index >= slimes.size():
         return false
-    var cost := Rules.upgrade_price(level(index), workshop.discount_rate)
+    var cost := Rules.upgrade_price(level(index), workshop.discount_rate + price_discount)
     if cost < 0:
         last_error = "Este slime chegou ao nivel maximo."
         return false

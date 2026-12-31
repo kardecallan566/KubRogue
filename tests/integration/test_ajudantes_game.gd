@@ -164,7 +164,7 @@ func _run() -> void:
         check(audio.effects.has(kind), "SFX existe: " + kind)
         if audio.effects.has(kind):
             check(audio.effects[kind].data.size() > 2000, "PCM " + kind)
-    check(audio.effects.size() == 26, "26 SFX no total (pacote3 +2)")
+    check(audio.effects.size() == 29, "29 SFX no total (pacote35 +3)")
 
     game.queue_free()
     await process_frame

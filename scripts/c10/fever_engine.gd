@@ -21,6 +21,9 @@ var activations := 0
 ## Eterno (janela maior). Padroes = comportamento classico.
 var start_at := START_AT
 var combo_window := COMBO_WINDOW
+## Pacote 3.5: nos do galho Fever da arvore de progressao.
+var duration_bonus := 0.0
+var coin_bonus_extra := 0.0
 var solve_events: Dictionary = {}
 
 func begin_run() -> void:
@@ -66,11 +69,11 @@ func on_solve(id: int) -> Dictionary:
     var refreshed := false
     if streak >= next_milestone:
         if not active():
-            fever_remaining = FEVER_DURATION
+            fever_remaining = FEVER_DURATION + duration_bonus
             started = true
             activations += 1
         else:
-            fever_remaining = minf(MAX_FEVER_TIME,fever_remaining + 3.0)
+            fever_remaining = minf(MAX_FEVER_TIME + duration_bonus,fever_remaining + 3.0)
             refreshed = true
         next_milestone += start_at
     var seconds := 0.0
@@ -86,7 +89,7 @@ func on_solve(id: int) -> Dictionary:
     }
 
 func coin_bonus() -> float:
-    return FEVER_COIN_BONUS if active() else 0.0
+    return (FEVER_COIN_BONUS + coin_bonus_extra) if active() else 0.0
 
 func progress_to_fever() -> int:
     return mini(start_at,streak % start_at)

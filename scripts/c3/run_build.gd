@@ -40,6 +40,8 @@ var mirror_charges := 0 # cargas vivas do Espelho magico
 var rng := RandomNumberGenerator.new()
 ## Pacote 3: cartas liberadas pela meta (vazio = todas, legado/testes).
 var allowed_cards: Array = []
+## Pacote 3.5: no Mesa Cheia da arvore (oferta com 4 cartas).
+var offer_size := 3
 
 func reset(seed_value: int = 2026) -> void:
     ranks.clear()
@@ -80,7 +82,7 @@ func roll_offer() -> Array[String]:
         var id: String = card["id"]
         if rank(id) < MAX_RANK and card_allowed(id):
             pool.append(id)
-    while current_offer.size() < 3 and not pool.is_empty():
+    while current_offer.size() < offer_size and not pool.is_empty():
         var idx := rng.randi_range(0, pool.size() - 1)
         current_offer.append(pool[idx])
         pool.remove_at(idx)
@@ -88,13 +90,14 @@ func roll_offer() -> Array[String]:
     # sorteio cair no trio anterior e houver carta fora dele no pool, troca
     # a ultima vaga pela primeira alternativa (deterministico, sem RNG extra;
     # no fim da run, com pool <= 3, repetir pode ser inevitavel).
-    if current_offer.size() == 3 and _same_trio(current_offer, last_offer) \
+    if current_offer.size() == offer_size \
+            and _same_trio(current_offer, last_offer) \
             and not pool.is_empty():
-        current_offer[2] = pool[0]
+        current_offer[offer_size - 1] = pool[0]
     return current_offer.duplicate()
 
 static func _same_trio(a: Array[String], b: Array[String]) -> bool:
-    if a.size() != 3 or b.size() != 3:
+    if a.size() != b.size() or a.is_empty():
         return false
     for id in a:
         if not b.has(id):

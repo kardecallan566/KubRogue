@@ -7,6 +7,7 @@ extends Node
 signal meta_changed
 const Store = preload("res://scripts/c4/save_store.gd")
 const Rules = preload("res://scripts/pacote3/meta_rules.gd")
+const Progress = preload("res://scripts/pacote35/progress_rules.gd")
 const VERSION := 1
 const MAX_DAILY_DAYS := 366
 
@@ -16,6 +17,11 @@ var unlocked: Array[String] = []
 var pending_celebrations: Array[String] = []
 var selected_mutators: Array[String] = []
 var daily_days: Array[String] = []
+## Pacote 3.5: conquistas (id -> data), nos da arvore comprados e
+## fila de conquistas novas para toast/resumo (drenada pela cena).
+var achievements: Dictionary = {}
+var tree_nodes: Array[String] = []
+var fresh_achievements: Array[String] = []
 var writable := true
 var last_error := ""
 var _retro_applied := false
@@ -34,6 +40,9 @@ func configure(adapter: Store) -> void:
     pending_celebrations.clear()
     selected_mutators.clear()
     daily_days.clear()
+    achievements.clear()
+    tree_nodes.clear()
+    fresh_achievements.clear()
     writable = true
     last_error = ""
     _retro_applied = false
@@ -54,6 +63,22 @@ func configure(adapter: Store) -> void:
             daily_days.size())
         selected_mutators = Rules.sanitize_mutators(
             raw.get("selected_mutators", []), unlocked)
+        achievements = _sanitize_achievements(
+            raw.get("achievements", {}))
+        tree_nodes = _sanitize_tree(raw.get("tree", []))
+        # Saldo nunca negativo: save adulterado perde nos do topo.
+        while Progress.stars_balance(achievements.keys(),
+                tree_nodes) < 0 and not tree_nodes.is_empty():
+            var worst := ""
+            var worst_layer := -1
+            for node_id in tree_nodes:
+                var layer := int(Progress.node_by_id(
+                    node_id).get("layer", 0))
+                if layer > worst_layer:
+                    worst_layer = layer
+                    worst = node_id
+            tree_nodes.erase(worst)
+            tree_nodes = _sanitize_tree(tree_nodes)
     meta_changed.emit()
 
 
@@ -65,6 +90,35 @@ func _sanitize_ids(raw: Variant) -> Array[String]:
             if not Rules.unlock_by_id(id).is_empty() \
                     and not result.has(id):
                 result.append(id)
+    return result
+
+
+func _sanitize_achievements(raw: Variant) -> Dictionary:
+    var result := {}
+    if raw is Dictionary:
+        for id in raw:
+            if not Progress.achievement_by_id(String(id)).is_empty():
+                result[String(id)] = String(raw[id]).substr(0, 10)
+    return result
+
+
+func _sanitize_tree(raw: Variant) -> Array[String]:
+    var result: Array[String] = []
+    if raw is Array:
+        for item in raw:
+            var id := String(item)
+            if not Progress.node_by_id(id).is_empty() \
+                    and not result.has(id):
+                result.append(id)
+    # No sem pre-requisito comprado (save adulterado) sai da arvore.
+    var changed := true
+    while changed:
+        changed = false
+        for id in result.duplicate():
+            var requirement := Progress.node_requirement(id)
+            if not requirement.is_empty() and not result.has(requirement):
+                result.erase(id)
+                changed = true
     return result
 
 
@@ -90,6 +144,8 @@ func _persist() -> bool:
             "pending": pending_celebrations,
             "selected_mutators": selected_mutators,
             "daily_days": daily_days,
+            "achievements": achievements,
+            "tree": tree_nodes,
     }):
         last_error = "Não foi possível salvar o meta-progresso."
         return false
@@ -101,6 +157,7 @@ func _persist() -> bool:
 ## Concede desbloqueios que as estatisticas ja provam. Devolve os ids
 ## novos (para celebracao). Idempotente.
 func grant_earned() -> Array[String]:
+    grant_achievements(stats)
     var fresh: Array[String] = []
     for id in Rules.earned_ids(stats):
         if not unlocked.has(id):
@@ -133,6 +190,16 @@ func apply_retro_credit(proven: Dictionary) -> Array[String]:
                 changed = true
     if daily_days.size() > int(stats["daily_days"]):
         stats["daily_days"] = daily_days.size()
+        changed = true
+    # Pacote 3.5 retroativo: sequencia sai dos dias provados; vitoria
+    # prova os 2 chefes finais derrotados (nunca superestima).
+    var streak := _daily_streak()
+    if streak > int(stats["daily_streak_best"]):
+        stats["daily_streak_best"] = streak
+        changed = true
+    var proven_bosses := int(stats["wins"]) * 2
+    if proven_bosses > int(stats["bosses"]):
+        stats["bosses"] = proven_bosses
         changed = true
     var fresh := grant_earned()
     if changed and fresh.is_empty():
@@ -205,6 +272,15 @@ func record_run(result: Dictionary) -> Array[String]:
         + maxi(0, int(result.get("fevers", 0)))
     if int(result.get("mutators", 0)) > 0:
         stats["mutator_runs"] = int(stats["mutator_runs"]) + 1
+    # Pacote 3.5: fase vencida e vitoria com mutador(es).
+    if bool(result.get("victory", false)):
+        var phase_key := "wins_" + String(result.get("phase", ""))
+        if stats.has(phase_key):
+            stats[phase_key] = int(stats[phase_key]) + 1
+        if int(result.get("mutators", 0)) >= 1:
+            stats["mutator_wins"] = int(stats["mutator_wins"]) + 1
+        if int(result.get("mutators", 0)) >= 2:
+            stats["mutator2_wins"] = int(stats["mutator2_wins"]) + 1
     var day := String(result.get("daily_date", "")).substr(0, 10)
     if day.length() == 10 and not daily_days.has(day):
         daily_days.append(day)
@@ -212,6 +288,8 @@ func record_run(result: Dictionary) -> Array[String]:
             daily_days.pop_front()
         stats["daily_days"] = maxi(int(stats["daily_days"]),
             daily_days.size())
+    stats["daily_streak_best"] = maxi(
+        int(stats["daily_streak_best"]), _daily_streak())
     var fresh := grant_earned()
     if fresh.is_empty():
         _persist()
@@ -273,6 +351,112 @@ func toggle_mutator(id: String) -> bool:
     else:
         return false
     return set_selected_mutators(next)
+
+
+# --- Pacote 3.5: conquistas, Estrelas e arvore ---
+
+## Concede conquistas provadas pelas estatisticas dadas (reais ou
+## projetadas no meio da run). Uma vez so: id ja conquistado nunca
+## paga Estrela de novo. Novas entram na fila de toast/resumo.
+func grant_achievements(source_stats: Dictionary) -> Array[String]:
+    var fresh: Array[String] = []
+    for id in Progress.earned_achievement_ids(source_stats):
+        if not achievements.has(id):
+            achievements[id] = Time.get_date_string_from_system()
+            fresh.append(id)
+            if not fresh_achievements.has(id):
+                fresh_achievements.append(id)
+    if not fresh.is_empty():
+        _persist()
+    return fresh
+
+
+## Meio da run: projeta estatisticas (total ja somado pela cena) para
+## a conquista estourar na hora, sem gravar estatistica parcial.
+## O registro de fim de run soma de verdade depois; conquista ja
+## concedida nao paga de novo.
+func note_provisional(projected: Dictionary) -> Array[String]:
+    var merged := stats.duplicate()
+    for key in projected:
+        merged[key] = maxi(int(merged.get(key, 0)),
+            int(projected[key]))
+    return grant_achievements(merged)
+
+
+func drain_fresh_achievements() -> Array[String]:
+    var drained := fresh_achievements.duplicate()
+    fresh_achievements.clear()
+    return drained
+
+
+func has_achievement(id: String) -> bool:
+    return achievements.has(id)
+
+
+func stars_balance() -> int:
+    return Progress.stars_balance(achievements.keys(), tree_nodes)
+
+
+func tree_bonuses() -> Dictionary:
+    return Progress.bonuses_for(tree_nodes)
+
+
+## Compra no da arvore: exige pre-requisito e saldo de Estrelas.
+func buy_node(id: String) -> bool:
+    if not Progress.node_buyable(id, tree_nodes, stars_balance()):
+        return false
+    tree_nodes.append(id)
+    return _persist()
+
+
+## Resetar a arvore e gratis e devolve todas as Estrelas.
+func reset_tree() -> int:
+    var refunded := Progress.stars_spent(tree_nodes)
+    tree_nodes.clear()
+    _persist()
+    return refunded
+
+
+## Chefe derrotado conta na hora (toast imediato da conquista).
+func record_boss() -> Array[String]:
+    stats["bosses"] = int(stats["bosses"]) + 1
+    var fresh := grant_earned()
+    if fresh.is_empty():
+        _persist()
+    return fresh
+
+
+## Equipe de slimes: maior tamanho/nivel ja alcancados.
+func record_slime_team(count: int, max_level: int) -> Array[String]:
+    stats["slime_team_best"] = maxi(int(stats["slime_team_best"]),
+        count)
+    stats["slime_level_best"] = maxi(int(stats["slime_level_best"]),
+        max_level)
+    var fresh := grant_earned()
+    if fresh.is_empty():
+        _persist()
+    return fresh
+
+
+## Maior sequencia de dias consecutivos do Desafio do Dia.
+func _daily_streak() -> int:
+    if daily_days.is_empty():
+        return 0
+    var sorted := daily_days.duplicate()
+    sorted.sort()
+    var best := 1
+    var current := 1
+    for i in range(1, sorted.size()):
+        var prev := Time.get_unix_time_from_datetime_string(
+            sorted[i - 1] + "T00:00:00")
+        var day := Time.get_unix_time_from_datetime_string(
+            sorted[i] + "T00:00:00")
+        if int(day - prev) == 86400:
+            current += 1
+            best = maxi(best, current)
+        elif day != prev:
+            current = 1
+    return best
 
 
 ## Celebracao vista na hub: sai da fila e persiste.
