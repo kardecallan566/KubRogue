@@ -59,9 +59,10 @@ func _run() -> void:
     await process_frame
     var slime_root: Node3D = game.slime_layer._visuals[0]["root"]
     check(slime_root.visible, "slime visivel em campo")
-    var body: MeshInstance3D = game.slime_layer._visuals[0]["body"]
-    check(body.material_override is ShaderMaterial,
-        "corpo gelatinoso com shader translucido")
+    var sprite: Sprite3D = game.slime_layer._visuals[0]["sprite"]
+    check(sprite.texture != null
+        and sprite.billboard == BaseMaterial3D.BILLBOARD_ENABLED,
+        "slime sprite ilustrado billboard de frente")
 
     # Cor alteravel na oficina e persistida.
     var color_before: int = game.slime_team.color_index(0)

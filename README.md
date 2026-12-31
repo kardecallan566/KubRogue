@@ -2,7 +2,22 @@
 
 **KubRogue** é um jogo single-player de ação roguelite arcade, em um campo gramado aberto em visão superior 2.5D com cubos 3D manipuláveis. A mão do jogador é controlada pelo mouse e "resolve" cubos coloridos por rotações válidas de suas camadas. Cada cubo completado concede moedas e experiência, enquanto ondas mais exigentes introduzem cubos maiores, variantes, escolhas de melhorias e decisões de risco.
 
-> **Estado do desenvolvimento:** C0–C13, fases visuais, fonte Baloo 2, ícones, Pacotes 1 (10 ondas em 2 atos) e 2 (música por fase e cartas), Hub Jardim ensolarado, Pacote Dopamina e Pacote Ajudantes (slimes) integrados à `main` (`50c65a0`). O **Pacote 3** está na branch local `dev/pacote3-desbloqueios` e o **Pacote 3.5** (abaixo) empilhado nele em `dev/pacote35-conquistas-arvore`, aguardando avaliação antes de qualquer push/merge.
+> **Estado do desenvolvimento:** C0–C13, fases visuais, fonte Baloo 2, ícones, Pacotes 1 (10 ondas em 2 atos) e 2 (música por fase e cartas), Hub Jardim ensolarado, Pacote Dopamina e Pacote Ajudantes (slimes) integrados à `main` (`50c65a0`). O **Pacote 3** está na branch local `dev/pacote3-desbloqueios` e o **Pacote 3.5** (abaixo) empilhado nele em `dev/pacote35-conquistas-arvore`, aguardando avaliação antes de qualquer push/merge. Empilhados
+nele: o passe de refinamento visual/sonoro
+(`dev/refino-visual-sonoro`) e a **correção visual v2** (abaixo).
+
+## Visual v2 — slimes sprite + árvore de habilidades (branch local `dev/visual-v2-slimes-arvore`, em avaliação)
+
+Correção pelo olho do K.A.D.E.C: slime não é disco 3D visto de
+cima e árvore de progressão não é foto de tronco. **Slimes** viram
+personagem: sprite ilustrado billboard sempre de frente (cúpula
+gelatinosa, olhos grandes, bochechas, bolhas), 10 cores geradas
+da arte base preservando a carinha, kubo real montando na barriga,
+dormindo de olhos fechados com Zzz. **Árvore** vira grafo de
+habilidades: raiz embaixo, 4 caminhos coloridos subindo em
+camadas, nós grandes com ícone ligados por linhas de luz, painel
+de detalhe lateral e fundo escuro discreto. Só apresentação:
+[Visual v2](docs/checkpoints/visual-v2-slimes-arvore.md).
 
 ## Pacote 3.5 — Conquistas + árvore de progressão (branch local `dev/pacote35-conquistas-arvore`, em avaliação)
 
@@ -12,7 +27,7 @@ viram poder permanente do seu jeito. **25 conquistas**
 bronze/prata/ouro (Combate, Combo, Slimes, Fases, Desafio,
 Mutadores) com medalha desenhada, toast elástico com confete na
 partida e crédito retroativo — **43 Estrelas** ganháveis no total.
-**Árvore** desenhada como árvore de verdade na hub: 4 galhos
+**Árvore** de habilidades em grafo na hub (visual v2 acima): 4 galhos
 (Mão, Slimes, Economia, Fever) × 4 camadas, galho completo custa
 27★ (fecha ~1 galho e meio: escolha de build), reset grátis.
 Topos mudam a run: slime grátis no início, oferta com 4 cartas,

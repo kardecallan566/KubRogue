@@ -1,8 +1,11 @@
 extends Node3D
-## Pacote Ajudantes: slimes gelatinosos em campo. Caminham pulando
-## ate o kubo, devoram (o kubo real fica visivel DENTRO do corpo
-## translucido, girando ate montar), brilham quando esta pronto e
-## esperam o clique do jogador para estourar a recompensa.
+## Pacote Ajudantes: slimes em campo. Visual v2 (30/12/2026, o
+## K.A.D.E.C julgou o corpo 3D achatado "muito esquisito"): sprite
+## ilustrado billboard sempre de frente para a camera, no padrao do
+## conceito aprovado — cupula gelatinosa, olhos grandes, bochechas,
+## bolhas. Caminham pulando ate o kubo, devoram (o kubo real fica
+## visivel na barriga translucida, girando ate montar), brilham
+## quando esta pronto e esperam o clique do jogador para estourar.
 ## A camada move/decide; a cena C12 aplica regra via Callables
 ## (engolir, girar dentro, eventos) — credito continua num lugar so.
 const Rules = preload("res://scripts/ajudantes/slime_rules.gd")
@@ -27,41 +30,37 @@ const CHEER_SPOTS := [Vector2(-4.55, 0.70), Vector2(4.55, 0.70),
 ## Kubo dentro do corpo (fracoes do raio): 1 kubo grande e contido,
 ## 2/3 menores lado a lado — nunca vazando da gosma (refino).
 const CARRY_LAYOUTS := {
-    1: {"size": 0.98, "offsets": [Vector3(0, 0.44, -0.18)]},
-    2: {"size": 0.80, "offsets": [Vector3(-0.44, 0.46, 0.04),
-        Vector3(0.44, 0.46, -0.04)]},
-    3: {"size": 0.70, "offsets": [Vector3(0, 0.62, -0.10),
-        Vector3(-0.50, 0.40, 0.10), Vector3(0.50, 0.40, 0.02)]},
+    1: {"size": 0.50, "offsets": [Vector3(0, 0.33, 0.18)]},
+    2: {"size": 0.48, "offsets": [Vector3(-0.40, 0.38, 0.16),
+        Vector3(0.40, 0.38, 0.16)]},
+    3: {"size": 0.42, "offsets": [Vector3(0, 0.58, 0.12),
+        Vector3(-0.46, 0.32, 0.18), Vector3(0.46, 0.32, 0.18)]},
 }
+## Sprite ilustrado: 10 cores geradas da arte base por rotacao de
+## matiz preservando olhos/bochechas/boca (assets/slimes/), acordado
+## e dormindo. Largura do sprite em fracoes do raio do corpo.
+const SPRITE_WIDTH := 2.35
+const SPRITE_PIXEL := 0.006
+static var _textures: Dictionary = {}
 
-const BODY_SHADER := """
-shader_type spatial;
-render_mode blend_mix, depth_draw_never, cull_disabled;
-uniform vec4 tint : source_color = vec4(0.25, 0.88, 0.42, 1.0);
-uniform float glow = 0.0;
-void fragment() {
-    float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 2.2);
-    float top_light = clamp(NORMAL.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 deep = tint.rgb * 0.70;
-    vec3 lite = mix(tint.rgb, vec3(1.0), 0.16);
-    vec3 col = mix(deep, lite, top_light * 0.70 + fresnel * 0.25);
-    float rim_dark = smoothstep(0.72, 1.0, fresnel);
-    col = mix(col, deep * 0.72, rim_dark * 0.50);
-    vec3 light_dir = normalize(vec3(-0.45, 0.85, 0.40));
-    float streak = pow(max(dot(reflect(-VIEW, NORMAL), light_dir),
-        0.0), 26.0);
-    col += vec3(1.0) * streak * 0.38;
-    col = mix(vec3(dot(col, vec3(0.333))), col, 1.38) * 0.86;
-    ALBEDO = col;
-    // Centro mais transparente (kubo legivel dentro), borda de gosma
-    // mais presente: e o que separa gosma de bola de vidro.
-    ALPHA = clamp(0.55 + 0.42 * fresnel + glow * 0.12, 0.0, 0.97);
-    ROUGHNESS = 0.08;
-    SPECULAR = 1.0;
-    EMISSION = tint.rgb * (0.08 + glow * 0.55)
-        + vec3(1.0) * pow(top_light, 3.0) * 0.04;
-}
-"""
+
+static func slime_texture(color_index: int, sleeping: bool) -> Texture2D:
+    var key := "%s-%d" % ["sleep" if sleeping else "awake",
+        wrapi(color_index, 0, Rules.COLORS.size())]
+    if _textures.has(key):
+        return _textures[key]
+    var path := "res://assets/slimes/slime%s-%d.png" % [
+        "-sleep" if sleeping else "",
+        wrapi(color_index, 0, Rules.COLORS.size())]
+    var bytes := FileAccess.get_file_as_bytes(path)
+    var texture: Texture2D = null
+    if not bytes.is_empty():
+        var image := Image.new()
+        if image.load_png_from_buffer(bytes) == OK:
+            texture = ImageTexture.create_from_image(image)
+    _textures[key] = texture
+    return texture
+
 
 func setup(team_ref: RefCounted) -> void:
     team = team_ref
@@ -81,27 +80,26 @@ func _apply_look(index: int) -> void:
     var visual: Dictionary = _visuals[index]
     var radius := Rules.body_radius(team.level(index))
     visual["radius"] = radius
-    var body: MeshInstance3D = visual["body"]
-    body.scale = Vector3(radius * 1.18, radius * 0.80, radius * 1.04)
-    var mat := body.material_override as ShaderMaterial
-    mat.set_shader_parameter("tint", Rules.color_of(team.color_index(index)))
-    var skirt: MeshInstance3D = visual["skirt"]
-    (skirt.material_override as ShaderMaterial).set_shader_parameter(
-        "tint", Rules.color_of(team.color_index(index)).darkened(0.18))
-    skirt.scale = Vector3(radius * 1.38, radius * 0.30, radius * 1.22)
+    var color_index: int = team.color_index(index)
+    visual["tex_awake"] = slime_texture(color_index, false)
+    visual["tex_sleep"] = slime_texture(color_index, true)
+    var sprite: Sprite3D = visual["sprite"]
+    if not team.is_sleeping(index):
+        sprite.texture = visual["tex_awake"]
     (visual["shadow"] as MeshInstance3D).scale = Vector3(
         radius * 1.55, radius * 1.35, 1.0)
-    # Carinha de frente, inclinada para a camera no alto da gosma.
-    var face: Node3D = visual["face"]
-    face.position = Vector3(0, radius * 1.00, radius * 0.50)
-    face.rotation.x = -0.92
-    face.scale = Vector3.ONE * (radius / 0.72)
-    (visual["bar_bg"] as Sprite3D).position = Vector3(0, radius * 2.55, -radius * 1.02)
-    (visual["bar_fill"] as Sprite3D).position = Vector3(0, radius * 2.55, -radius * 1.02)
-    (visual["zzz"] as Label3D).position = Vector3(radius * 1.20,
-        radius * 2.30, 0)
-    (visual["ready_label"] as Label3D).position = Vector3(0, radius * 2.95, -radius * 1.02)
-    (visual["pips"] as Label3D).position = Vector3(0, radius * 2.28, -radius * 0.78)
+    var top := radius * SPRITE_WIDTH * 1.02
+    (visual["bar_bg"] as Sprite3D).position = Vector3(
+        0, top + radius * 0.20, -radius * 0.30)
+    (visual["bar_fill"] as Sprite3D).position = Vector3(
+        0, top + radius * 0.20, -radius * 0.30)
+    (visual["zzz"] as Label3D).position = Vector3(radius * 1.25,
+        top * 0.92, 0)
+    (visual["ready_label"] as Label3D).position = Vector3(
+        0, top + radius * 0.48, -radius * 0.30)
+    (visual["pips"] as Label3D).position = Vector3(
+        0, top - radius * 0.22, -radius * 0.20)
+
 
 func _build_slime(index: int) -> Dictionary:
     var root := Node3D.new()
@@ -109,7 +107,7 @@ func _build_slime(index: int) -> Dictionary:
     var home: Vector2 = HOMES[index % HOMES.size()]
     root.position = Vector3(home.x, 0, home.y)
     add_child(root)
-    # Sombra de contato.
+    # Sombra de contato no chao (o sprite flutua no pulo).
     var shadow := MeshInstance3D.new()
     var quad := QuadMesh.new()
     quad.size = Vector2(1.5, 1.5)
@@ -133,132 +131,16 @@ func _build_slime(index: int) -> Dictionary:
     shadow.position.y = 0.02
     shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
     root.add_child(shadow)
-    # Saia de gosma achatada no chao (conceito: pudim, nao bola).
-    # Corpo gelatinoso translucido (shader fresnel + brilho).
-    var body := MeshInstance3D.new()
-    body.name = "Body"
-    var sphere := SphereMesh.new()
-    sphere.radius = 1.0
-    sphere.height = 2.0
-    sphere.radial_segments = 40
-    sphere.rings = 24
-    body.mesh = sphere
-    var shader := Shader.new()
-    shader.code = BODY_SHADER
-    var body_mat := ShaderMaterial.new()
-    body_mat.shader = shader
-    body_mat.render_priority = 10
-    body.material_override = body_mat
-    body.position.y = 0.50
-    body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-    root.add_child(body)
-    var skirt := MeshInstance3D.new()
-    skirt.name = "Skirt"
-    skirt.mesh = sphere
-    skirt.material_override = body_mat.duplicate()
-    skirt.position.y = 0.10
-    skirt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-    root.add_child(skirt)
-    # Bolhas internas subindo (vida dentro do corpo).
-    var bubbles: Array[MeshInstance3D] = []
-    for n in range(6):
-        var bubble := MeshInstance3D.new()
-        var bmesh := SphereMesh.new()
-        bmesh.radius = 0.055 + 0.02 * float(n % 3)
-        bmesh.height = bmesh.radius * 2.0
-        bubble.mesh = bmesh
-        var bmat := StandardMaterial3D.new()
-        bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-        bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-        bmat.albedo_color = Color(1, 1, 1, 0.5)
-        bmat.no_depth_test = true
-        bmat.render_priority = 11
-        bubble.material_override = bmat
-        bubble.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-        root.add_child(bubble)
-        bubbles.append(bubble)
-    # Carinha: olhos brilhantes, bochechas, boquinha.
-    var face := Node3D.new()
-    face.name = "Face"
-    root.add_child(face)
-    for side in [-1.0, 1.0]:
-        var eye := MeshInstance3D.new()
-        var emesh := SphereMesh.new()
-        emesh.radius = 0.105
-        emesh.height = 0.21
-        eye.mesh = emesh
-        var emat := StandardMaterial3D.new()
-        emat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-        emat.albedo_color = Color("#1d2430")
-        emat.no_depth_test = true
-        emat.render_priority = 12
-        eye.material_override = emat
-        eye.position = Vector3(0.20 * side, 0.07, 0)
-        eye.scale = Vector3(1, 1.30, 0.55)
-        eye.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-        face.add_child(eye)
-        var spark := MeshInstance3D.new()
-        var smesh := SphereMesh.new()
-        smesh.radius = 0.036
-        smesh.height = 0.072
-        spark.mesh = smesh
-        var smat := StandardMaterial3D.new()
-        smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-        smat.albedo_color = Color.WHITE
-        smat.no_depth_test = true
-        smat.render_priority = 13
-        spark.material_override = smat
-        spark.position = Vector3(0.20 * side - 0.035, 0.14, 0.05)
-        spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-        face.add_child(spark)
-        var cheek := MeshInstance3D.new()
-        var cmesh := SphereMesh.new()
-        cmesh.radius = 0.105
-        cmesh.height = 0.21
-        cheek.mesh = cmesh
-        var cmat := StandardMaterial3D.new()
-        cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-        cmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-        cmat.albedo_color = Color(1.0, 0.55, 0.65, 0.75)
-        cmat.no_depth_test = true
-        cmat.render_priority = 12
-        cheek.material_override = cmat
-        cheek.position = Vector3(0.35 * side, -0.09, -0.02)
-        cheek.scale = Vector3(1.15, 0.7, 0.4)
-        cheek.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-        face.add_child(cheek)
-    # Boquinha aberta de alegria: elipse escura + linguinha rosa.
-    var mouth := MeshInstance3D.new()
-    mouth.name = "Mouth"
-    var mmesh := SphereMesh.new()
-    mmesh.radius = 0.085
-    mmesh.height = 0.17
-    mouth.mesh = mmesh
-    var mmat := StandardMaterial3D.new()
-    mmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-    mmat.albedo_color = Color("#7a2436")
-    mmat.no_depth_test = true
-    mmat.render_priority = 13
-    mouth.material_override = mmat
-    mouth.position = Vector3(0, -0.14, 0.02)
-    mouth.scale = Vector3(1.05, 0.82, 0.45)
-    mouth.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-    face.add_child(mouth)
-    var tongue := MeshInstance3D.new()
-    var tmesh := SphereMesh.new()
-    tmesh.radius = 0.05
-    tmesh.height = 0.10
-    tongue.mesh = tmesh
-    var tmat := StandardMaterial3D.new()
-    tmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-    tmat.albedo_color = Color("#ff8fab")
-    tmat.no_depth_test = true
-    tmat.render_priority = 14
-    tongue.material_override = tmat
-    tongue.position = Vector3(0, -0.185, 0.045)
-    tongue.scale = Vector3(1.1, 0.55, 0.4)
-    tongue.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-    face.add_child(tongue)
+    # Personagem: sprite ilustrado billboard, sempre de frente.
+    # Alpha < 1 para o kubo real aparecer montando na barriga.
+    var sprite := Sprite3D.new()
+    sprite.name = "Sprite"
+    sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+    sprite.pixel_size = SPRITE_PIXEL
+    sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
+    sprite.modulate = Color(1, 1, 1, 0.92)
+    sprite.render_priority = 10
+    root.add_child(sprite)
     # Barra de energia + Zzz + "!" de pronto + pips de capacidade.
     var bar_bg := _bar_sprite(Color(0.08, 0.14, 0.12, 0.78))
     root.add_child(bar_bg)
@@ -273,21 +155,16 @@ func _build_slime(index: int) -> Dictionary:
     root.add_child(ready_label)
     var pips := _label("", 40, Color.WHITE, Color("#24344d"))
     root.add_child(pips)
-    var eyes: Array = []
-    for child in face.get_children():
-        if child is MeshInstance3D and child.position.y > 0.05 \
-                and absf(child.position.x) > 0.15:
-            eyes.append(child)
     return {
-        "root": root, "body": body, "skirt": skirt, "shadow": shadow,
-        "face": face, "eyes": eyes, "mouth": mouth,
-        "bubbles": bubbles,
+        "root": root, "sprite": sprite, "shadow": shadow,
+        "tex_awake": null, "tex_sleep": null,
         "bar_bg": bar_bg, "bar_fill": bar_fill, "zzz": zzz,
         "ready_label": ready_label, "pips": pips, "radius": 0.62,
         "pos": home, "state": "idle", "target_id": -1,
         "carried": [], "celebrate": 0.0, "spark_clock": 0.0,
-        "hop_phase": randf() * TAU, "gulp": 0.0,
+        "hop_phase": randf() * TAU, "gulp": 0.0, "facing": 1.0,
     }
+
 
 func _bar_sprite(color: Color) -> Sprite3D:
     var sprite := Sprite3D.new()
@@ -332,6 +209,10 @@ func _label(text: String, size: int, color: Color,
     label.no_depth_test = true
     label.render_priority = 14
     return label
+
+static func carried_count(visual: Dictionary) -> int:
+    return (visual["carried"] as Array).size()
+
 
 func celebrate_all() -> void:
     for i in range(mini(_visuals.size(), team.count())):
@@ -623,8 +504,7 @@ static func hop_curve(phase: float) -> Vector2:
 func _animate(index: int, visual: Dictionary, delta: float,
         fever_active: bool, playing: bool) -> void:
     var root: Node3D = visual["root"]
-    var body: MeshInstance3D = visual["body"]
-    var skirt: MeshInstance3D = visual["skirt"]
+    var sprite: Sprite3D = visual["sprite"]
     var pos: Vector2 = visual["pos"]
     var state := String(visual["state"])
     var radius := float(visual["radius"])
@@ -648,7 +528,8 @@ func _animate(index: int, visual: Dictionary, delta: float,
             hop = curve.x * 0.30 * radius
             squash = curve.y
         "sleep":
-            squash = 0.62 + sin(_clock * 1.6
+            # Textura dormindo ja e achatada; so respira.
+            squash = 0.96 + sin(_clock * 1.6
                 + float(visual["hop_phase"])) * 0.035
         "carrying":
             var curve := hop_curve(fmod(t * 1.35, 1.0))
@@ -666,55 +547,42 @@ func _animate(index: int, visual: Dictionary, delta: float,
         var jump := sin(PI * (0.55 - float(visual["celebrate"])) / 0.55)
         hop += jump * 0.38 * radius
         squash *= 1.0 + jump * 0.10
+    # Vira para o lado do movimento (personagem, nao disco).
+    var dx := pos.x - root.position.x
+    if absf(dx) > 0.002:
+        visual["facing"] = signf(dx)
     root.position = Vector3(pos.x, hop, pos.y)
     var wide := 1.0 + (1.0 - squash) * 0.72
-    body.position.y = radius * 0.62 * squash
-    body.scale = Vector3(radius * 1.18 * wide,
-        radius * 0.80 * squash, radius * 1.04 * wide)
-    skirt.position.y = radius * 0.10
-    skirt.scale = Vector3(radius * 1.38 * wide,
-        radius * 0.30 * clampf(squash, 0.7, 1.15),
-        radius * 1.22 * wide)
+    var wanted: Texture2D = visual["tex_sleep"] if sleeping_now \
+        else visual["tex_awake"]
+    if wanted != null and sprite.texture != wanted:
+        sprite.texture = wanted
+    sprite.flip_h = float(visual["facing"]) < 0.0
+    var base_scale := radius * SPRITE_WIDTH / (384.0 * SPRITE_PIXEL)
+    sprite.scale = Vector3(base_scale * wide, base_scale * squash, 1.0)
+    var tex_h := 293.0 if sleeping_now else 380.0
+    sprite.position.y = tex_h * SPRITE_PIXEL * sprite.scale.y * 0.5 \
+        - radius * 0.04
     # Sombra acompanha o pulo: menor e mais leve no alto.
     var shadow: MeshInstance3D = visual["shadow"]
     var shadow_scale := radius * 1.55 * wide \
         * (1.0 - clampf(hop / radius, 0.0, 1.0) * 0.22)
     shadow.scale = Vector3(shadow_scale, shadow_scale * 0.87, 1.0)
     shadow.position.y = 0.02 - hop
-    # Carinha acompanha o corpo e fecha os olhos dormindo.
-    var face: Node3D = visual["face"]
-    face.position.y = radius * 1.00 * squash + hop * 0.0
-    face.position.z = radius * 0.50 * wide
-    for eye in visual["eyes"]:
-        var eye_node := eye as MeshInstance3D
-        var base_y := 1.30 if absf(eye_node.position.x) > 0.18 else 1.0
-        eye_node.scale.y = base_y * (0.14 if sleeping_now else 1.0)
-    var mouth: MeshInstance3D = visual["mouth"]
-    var mouth_open := 0.45 if sleeping_now else (
-        1.25 if state == "ready" else 1.0)
-    mouth.scale = Vector3(1.05, 0.82 * mouth_open, 0.45)
     var has_ready := not ready_ids(index).is_empty()
-    var mat := body.material_override as ShaderMaterial
     var glow := 0.0
     if has_ready:
         glow = 0.65 + 0.35 * sin(_clock * 9.0)
     elif fever_active and playing:
         glow = 0.35
-    mat.set_shader_parameter("glow", glow)
-    # Bolhas internas sobem em loop, discretas.
-    var bubbles: Array = visual["bubbles"]
-    for n in range(bubbles.size()):
-        var bubble: MeshInstance3D = bubbles[n]
-        var cycle := fmod(_clock * 0.22 + float(n) * 0.17, 1.0)
-        var angle := float(n) * 2.4
-        bubble.position = Vector3(cos(angle) * radius * 0.52,
-            radius * (0.18 + cycle * 0.85), sin(angle) * radius * 0.40)
-        bubble.visible = not reduced_particles and not sleeping_now
+    var boost := 1.0 + glow * 0.30
+    sprite.modulate = Color(boost, boost, boost,
+        0.92 if carried_count(visual) > 0 else 0.97)
     var zzz: Label3D = visual["zzz"]
     zzz.visible = sleeping_now
     if sleeping_now:
         var rise := fmod(_clock * 0.45, 1.0)
-        zzz.position.y = radius * (2.05 + rise * 0.60)
+        zzz.position.y = radius * (1.95 + rise * 0.60)
         zzz.modulate.a = (1.0 - rise) * 0.95
         var zscale := 0.8 + rise * 0.5
         zzz.scale = Vector3.ONE * zscale
@@ -723,7 +591,7 @@ func _animate(index: int, visual: Dictionary, delta: float,
     if has_ready:
         var pulse := 1.0 + sin(_clock * 9.0) * 0.20
         ready_label.scale = Vector3.ONE * pulse
-        ready_label.position.y = radius * 2.95 + hop * 0.6
+        ready_label.position.y = radius * 2.88 + hop * 0.6
     var carried: Array = visual["carried"]
     var pips: Label3D = visual["pips"]
     var capacity := Rules.capacity(team.level(index))

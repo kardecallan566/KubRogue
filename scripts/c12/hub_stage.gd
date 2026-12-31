@@ -1072,9 +1072,10 @@ func _show_collection(achievements_first: bool = false) -> void:
         modal_scroll.scroll_vertical = int(ach_heading.position.y)
 
 
-## Refino visual: arvore magica pintada em tela cheia (conceito
-## aprovado), medalhoes nos galhos e painel de detalhe madeira/creme
-## sobre a pintura. Sem modal/diagrama; regras intactas.
+## Visual v2: arvore de HABILIDADES (grafo funcional aprovado pelo
+## K.A.D.E.C — raiz embaixo, 4 caminhos coloridos em camadas, nos
+## grandes ligados por linhas de luz, fundo escuro discreto) com
+## painel de detalhe lateral escuro. Regras intactas.
 func _show_tree() -> void:
     _close_modal()
     if tree_overlay != null:
@@ -1100,7 +1101,7 @@ func _show_tree() -> void:
     title_pill.offset_right = 478
     title_pill.offset_bottom = 78
     title_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-    var title_style := _pill_style(Color(0.23, 0.13, 0.04, 0.88),
+    var title_style := _pill_style(Color(0.04, 0.12, 0.13, 0.88),
         Color("#ffd75e"), 999)
     title_style.border_width_bottom = 5
     title_pill.add_theme_stylebox_override("panel", title_style)
@@ -1120,7 +1121,7 @@ func _show_tree() -> void:
     stars_pill.offset_top = 18
     stars_pill.offset_bottom = 78
     stars_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-    var stars_style := _pill_style(Color(0.36, 0.24, 0.04, 0.90),
+    var stars_style := _pill_style(Color(0.10, 0.14, 0.05, 0.90),
         Color("#ffd75e"), 999)
     stars_style.border_width_bottom = 5
     stars_pill.add_theme_stylebox_override("panel", stars_style)
@@ -1130,7 +1131,7 @@ func _show_tree() -> void:
     tree_stars_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     tree_stars_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
     tree_stars_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-    # Painel de detalhe madeira/creme no canto inferior direito.
+    # Painel de detalhe escuro no canto inferior direito.
     var panel := PanelContainer.new()
     panel.name = "TreeDetailPanel"
     panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
@@ -1138,8 +1139,8 @@ func _show_tree() -> void:
     panel.offset_right = -22
     panel.offset_top = -318
     panel.offset_bottom = -22
-    var panel_style := _pill_style(Color(1.0, 0.965, 0.875, 0.97),
-        Color("#8a5a33"), 26)
+    var panel_style := _pill_style(Color(0.05, 0.13, 0.14, 0.96),
+        Color("#ffd75e"), 26)
     panel_style.set_border_width_all(3)
     panel_style.border_width_bottom = 7
     panel_style.content_margin_left = 22
@@ -1152,13 +1153,13 @@ func _show_tree() -> void:
     side.add_theme_constant_override("separation", 8)
     panel.add_child(side)
     tree_detail_title = _hub_label(side, "Toque num nó", 23,
-        Color("#4a2f14"))
+        Color("#fff3c4"))
     tree_detail_title.name = "TreeDetailTitle"
     tree_detail_body = _hub_label(side,
         "Conquistas pagam Estrelas. Gaste nos galhos do seu jeito: "
         + "fechar um galho inteiro custa 27★ e há 43★ no jogo, "
         + "então escolha sua build. Resetar é grátis.", 15,
-        Color("#5d4a33"), false)
+        Color("#d8e6dd"), false)
     tree_detail_body.name = "TreeDetailBody"
     tree_detail_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
     tree_buy_button = _button(side, "COMPRAR", _buy_tree_node, 300)
@@ -1184,11 +1185,11 @@ func _show_tree() -> void:
     back.custom_minimum_size = Vector2(196, 60)
     _juicy_button(back, Color("#f08a7a"), Color("#c45f4f"),
         Color.WHITE, 22, "exit", Color("#c45f4f"))
-    # Festa da compra por cima da pintura.
+    # Festa da compra por cima do grafo.
     if hub_juice != null:
         move_child(hub_juice, get_child_count() - 1)
     _refresh_tree()
-    # Entrada suave: pintura e painel assentam sem salto.
+    # Entrada suave: grafo e painel assentam sem salto.
     tree_overlay.modulate.a = 0.0
     var fade := create_tween()
     fade.tween_property(tree_overlay, "modulate:a", 1.0, 0.28) \
@@ -1209,7 +1210,7 @@ func _refresh_tree() -> void:
         return
     tree_view.setup(meta.tree_nodes, meta.stars_balance())
     tree_view.select(_tree_selected)
-    tree_stars_label.text = "★ %d Estrelas livres  ·  %d/%d nós comprados" % [
+    tree_stars_label.text = "★ %d livres  ·  %d/%d nós" % [
         meta.stars_balance(), meta.tree_nodes.size(),
         ProgressRules.NODES.size()]
 
