@@ -9,6 +9,10 @@ const Rules = preload("res://scripts/ajudantes/slime_rules.gd")
 var slimes: Array[Dictionary] = [] # {level, color, energy, sleeping}
 var saved_colors: Array = [0, 1, 2] # cores persistidas (da cena/save)
 var last_error := ""
+## Pacote 3: cores liberadas pela trilha (vazio = todas, legado/testes)
+## e multiplicador de dreno do mutador Slimes Famintos.
+var allowed_colors: Array = []
+var drain_multiplier := 1.0
 
 func _init() -> void:
     begin_run()
@@ -45,6 +49,8 @@ func hire(progress: Node, run_earned: int, workshop: RefCounted) -> bool:
         return false
     var color := int(saved_colors[count()]) if count() < saved_colors.size() \
         else count()
+    if not allowed_colors.is_empty() and not allowed_colors.has(color):
+        color = int(allowed_colors[count() % allowed_colors.size()])
     slimes.append({"level": 1, "color": wrapi(color, 0, Rules.COLORS.size()),
         "energy": Rules.ENERGY_MAX, "sleeping": false})
     last_error = ""
@@ -83,6 +89,11 @@ func cycle_color(index: int) -> int:
     if index >= slimes.size():
         return 0
     var next := wrapi(color_index(index) + 1, 0, Rules.COLORS.size())
+    if not allowed_colors.is_empty():
+        var guard := 0
+        while not allowed_colors.has(next) and guard < Rules.COLORS.size():
+            next = wrapi(next + 1, 0, Rules.COLORS.size())
+            guard += 1
     slimes[index]["color"] = next
     while saved_colors.size() <= index:
         saved_colors.append(saved_colors.size())
@@ -95,7 +106,7 @@ func work(index: int, seconds: float, fever: bool) -> bool:
         return false
     var was := bool(slimes[index]["sleeping"])
     slimes[index]["energy"] = Rules.energy_after_work(
-        float(slimes[index]["energy"]), seconds, fever)
+        float(slimes[index]["energy"]), seconds * drain_multiplier, fever)
     slimes[index]["sleeping"] = Rules.sleeping_after(was,
         float(slimes[index]["energy"]))
     return bool(slimes[index]["sleeping"]) and not was

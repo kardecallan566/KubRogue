@@ -81,6 +81,8 @@ static func fugitive_step(position: Vector2, cursor: Vector2, delta: float) -> V
 ## Estado do escudo de um Blindado. register_click devolve true no clique
 ## que quebra; tick regenera as rachaduras se o jogador demorar.
 class Shield:
+    ## Pacote 3: mutador Escudos Reforcados sobe para 5.
+    var clicks_required := SHIELD_CLICKS
     var cracks := 0
     var broken := false
     var since_click := 0.0
@@ -90,7 +92,7 @@ class Shield:
             return false
         cracks += 1
         since_click = 0.0
-        if cracks >= SHIELD_CLICKS:
+        if cracks >= clicks_required:
             broken = true
             return true
         return false

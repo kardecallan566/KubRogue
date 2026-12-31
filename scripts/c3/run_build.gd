@@ -22,7 +22,11 @@ const CARDS := [
     {"id":"congelar_tempo", "name":"Congelar o tempo", "tag":"Tempo", "description":"Ativar o Fever congela o relógio da onda", "value":"2/3/4 s congelados"},
     {"id":"cubo_bomba", "name":"Cubo bomba", "tag":"Explosão", "description":"Resolver gira os cubos vizinhos", "value":"1/2/3 giros grátis"},
     {"id":"ima_cubos", "name":"Ímã de cubos", "tag":"Alcance", "description":"Cubos próximos deslizam até o cursor", "value":"puxão fraco/forte/máximo"},
-    {"id":"espelho_magico", "name":"Espelho mágico", "tag":"Moedas", "description":"Próximo cubo resolvido paga o dobro", "value":"1/2/3 cargas por onda"}
+    {"id":"espelho_magico", "name":"Espelho mágico", "tag":"Moedas", "description":"Próximo cubo resolvido paga o dobro", "value":"1/2/3 cargas por onda"},
+    # Pacote 3: cartas da trilha de desbloqueios (pool gated pela meta).
+    {"id":"fome_slime", "name":"Fome de Slime", "tag":"Slimes", "description":"Slimes montam kubos mais rápido", "value":"+20/40/60% velocidade"},
+    {"id":"combo_eterno", "name":"Combo Eterno", "tag":"Combo", "description":"Janela do combo dura mais", "value":"+4/8/12 s de janela"},
+    {"id":"bolso_fundo", "name":"Bolso Fundo", "tag":"Oficina", "description":"Oficina mais barata na run", "value":"-5/10/15% nos preços"}
 ]
 var ranks: Dictionary = {}
 var xp_level := 1
@@ -34,6 +38,8 @@ var last_offer: Array[String] = [] # trio da oferta anterior (anti-repeticao)
 var double_hand_count := 0 # giros do jogador contados p/ Mao dupla
 var mirror_charges := 0 # cargas vivas do Espelho magico
 var rng := RandomNumberGenerator.new()
+## Pacote 3: cartas liberadas pela meta (vazio = todas, legado/testes).
+var allowed_cards: Array = []
 
 func reset(seed_value: int = 2026) -> void:
     ranks.clear()
@@ -72,7 +78,7 @@ func roll_offer() -> Array[String]:
     var pool: Array[String] = []
     for card in CARDS:
         var id: String = card["id"]
-        if rank(id) < MAX_RANK:
+        if rank(id) < MAX_RANK and card_allowed(id):
             pool.append(id)
     while current_offer.size() < 3 and not pool.is_empty():
         var idx := rng.randi_range(0, pool.size() - 1)
@@ -193,6 +199,19 @@ func consume_mirror() -> bool:
         return false
     mirror_charges -= 1
     return true
+
+func card_allowed(id: String) -> bool:
+    return allowed_cards.is_empty() or allowed_cards.has(id)
+
+## Pacote 3: efeitos das cartas da trilha.
+func slime_speed_multiplier() -> float:
+    return 1.0 + 0.20 * rank("fome_slime")
+
+func combo_window_bonus() -> float:
+    return float([0, 4, 8, 12][rank("combo_eterno")])
+
+func workshop_discount_bonus() -> float:
+    return 0.05 * rank("bolso_fundo")
 
 func active_description() -> String:
     var parts: Array[String] = []

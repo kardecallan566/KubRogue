@@ -32,6 +32,8 @@ const DopamineRules = preload("res://scripts/dopamina/dopamine_rules.gd")
 const SlimeRules = preload("res://scripts/ajudantes/slime_rules.gd")
 const SlimeTeam = preload("res://scripts/ajudantes/slime_team.gd")
 const SlimeLayer = preload("res://scripts/ajudantes/slime_layer.gd")
+const MetaRules = preload("res://scripts/pacote3/meta_rules.gd")
+const MetaScript = preload("res://scripts/pacote3/meta_service.gd")
 const ACTION_INTERVAL := 0.34
 const ROTATION_DURATION := 0.26
 const TARGET_RADIUS := 0.95
@@ -172,6 +174,14 @@ var gust_direction := 1.0
 var rain_clock := 0.0
 var rain_coins: Array[Dictionary] = []
 var bonus_seq := 0
+## Pacote 3: meta-progressao e mutadores ativos desta run.
+var meta: MetaScript
+var active_mutators: Array[String] = []
+var mutator_panel: PanelContainer
+var mutator_label: Label
+var _meta_run_recorded := false
+var _meta_partial_recorded := false
+var new_unlocks_run: Array[String] = []
 var weak_timer := 0.0
 var weak_target_id := -1
 var weak_until := 0.0
@@ -202,6 +212,8 @@ func _ready() -> void:
     challenge = get_node("/root/KubeChallenge") as ChallengeScript
     journal = get_node("/root/KubeJournal") as JournalScript
     history = get_node("/root/KubeHistory") as HistoryScript
+    meta = get_node_or_null("/root/KubeMeta") as MetaScript
+    active_mutators = challenge.active_mutators.duplicate()
     phase = PhaseCatalog.selected()
     var audio := get_node("/root/KubeAudio")
     audio.set_theme(String(phase.get("id", "jardim")))
@@ -874,6 +886,21 @@ func _build_hud() -> void:
     route_status.name = "Counter"
     route_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
+    # Pacote 3: mutadores ativos visiveis o tempo todo.
+    mutator_panel = PanelContainer.new()
+    mutator_panel.name = "MutatorChip"
+    mutator_panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
+    mutator_panel.offset_left = 10
+    mutator_panel.offset_top = 74
+    mutator_panel.offset_right = 10
+    mutator_panel.offset_bottom = 74
+    mutator_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    mutator_panel.visible = false
+    overlay.add_child(mutator_panel)
+    hud_pills.append(mutator_panel)
+    mutator_label = _add_label(mutator_panel, "", 14)
+    mutator_label.name = "Counter"
+
     # Habilidades ativas: ícones compactos no canto inferior esquerdo.
     skills_panel = PanelContainer.new()
     skills_panel.name = "SkillsPanel"
@@ -1154,6 +1181,90 @@ func _style_fever_panel(active_now: bool) -> void:
     _fever_styled = active_now
 
 
+# --- Pacote 3: mutadores e meta-progressao ---
+
+func _has_mutator(id: String) -> bool:
+    return active_mutators.has(id)
+
+func _mutator_time_scale() -> float:
+    return 0.8 if _has_mutator("relogio_apertado") else 1.0
+
+func _refresh_slime_multipliers() -> void:
+    if slime_layer != null:
+        slime_layer.assemble_speed_multiplier = \
+            (1.5 if _has_mutator("slimes_famintos") else 1.0) \
+            * build.slime_speed_multiplier()
+    if slime_team != null:
+        slime_team.drain_multiplier = \
+            2.0 if _has_mutator("slimes_famintos") else 1.0
+
+func _refresh_workshop_discount() -> void:
+    workshop.discount_rate = PhaseCatalog.workshop_discount(
+        String(phase.get("id", "jardim"))) \
+        + build.workshop_discount_bonus()
+
+## Aplica os mutadores nos sistemas da run recem-criada.
+func _apply_mutators() -> void:
+    # Cartas da trilha so entram no pool desbloqueadas.
+    build.allowed_cards.clear()
+    for card in build.CARDS:
+        var card_id := String(card["id"])
+        if meta == null or MetaRules.card_unlocked(card_id, meta.unlocked):
+            build.allowed_cards.append(card_id)
+    if meta != null and slime_team != null:
+        slime_team.allowed_colors = \
+            MetaRules.allowed_slime_colors(meta.unlocked)
+    fever.start_at = 3 if _has_mutator("combo_selvagem") \
+        else FeverEngine.START_AT
+    fever.combo_window = FeverEngine.COMBO_WINDOW \
+        + build.combo_window_bonus()
+    director.missed_penalty = 40 \
+        if _has_mutator("estabilidade_fragil") else 25
+    if _has_mutator("chuva_dourados"):
+        # +2 Dourados por onda da onda 2 em diante, trocando comuns.
+        for wave_index in range(1, director.waves.size()):
+            var types: Array = director.waves[wave_index]["types"]
+            var swapped := 0
+            for slot in range(types.size()):
+                if swapped >= 2:
+                    break
+                if String(types[slot]) in ["apprentice", "reinforced"]:
+                    types[slot] = "golden"
+                    swapped += 1
+    _refresh_slime_multipliers()
+    _refresh_workshop_discount()
+
+func _record_meta_finish(victory: bool) -> void:
+    if meta == null or _meta_run_recorded:
+        return
+    _meta_run_recorded = true
+    _meta_partial_recorded = true
+    var fresh := meta.record_run({
+        "victory": victory,
+        "wave": director.wave_index + 1,
+        "cubes": director.wallet.solved,
+        "coins": director.wallet.coins,
+        "combo": best_combo_in_run,
+        "fevers": fever.activations,
+        "mutators": active_mutators.size(),
+        "daily_date": challenge.active_date \
+            if challenge.active_mode == "daily" else "",
+    })
+    for id in fresh:
+        if not new_unlocks_run.has(id):
+            new_unlocks_run.append(id)
+
+func _record_meta_partial() -> void:
+    if meta == null or _meta_partial_recorded or director == null:
+        return
+    _meta_partial_recorded = true
+    var fresh := meta.record_partial(director.wallet.solved,
+        director.wallet.coins, director.wave_index + 1,
+        best_combo_in_run)
+    for id in fresh:
+        if not new_unlocks_run.has(id):
+            new_unlocks_run.append(id)
+
 # --- Pacote Ajudantes: slimes (regra fica aqui) ---
 
 ## Recarga de energia acordou algum slime.
@@ -1241,6 +1352,10 @@ func _slime_collect(index: int) -> void:
     action_locked = true
     slime_layer.remove_carried(id)
     _sound("slime_gulp")
+    if meta != null:
+        for unlock_id in meta.record_slime_collect():
+            if not new_unlocks_run.has(unlock_id):
+                new_unlocks_run.append(unlock_id)
     await _resolve_solved_actor(id, 0)
     action_locked = false
     if pending_credits.is_empty() and director.ready_to_finish():
@@ -1472,6 +1587,11 @@ func _buy_slime(slot: int) -> void:
         workshop_message.text = slime_team.last_error
         _sound("error")
         return
+    if meta != null and slot == slime_team.count() - 1 \
+            and slime_team.level(slot) == 1:
+        for unlock_id in meta.record_slime_hire():
+            if not new_unlocks_run.has(unlock_id):
+                new_unlocks_run.append(unlock_id)
     _sound("slime_hire")
     _sound("slime_gulp")
     if slime_layer != null:
@@ -1804,7 +1924,20 @@ func _choose_card(index: int) -> void:
             if skills_panel != null and skills_panel.visible \
             else Vector2(96, view.y - 52)
         juice.fly_card(card_from, card_to, card_color, "◆")
-    if chosen_id == "espelho_magico":
+    fever.combo_window = FeverEngine.COMBO_WINDOW \
+        + build.combo_window_bonus()
+    _refresh_workshop_discount()
+    _refresh_slime_multipliers()
+    if chosen_id == "fome_slime":
+        message_label.text = "◉ Fome de Slime: a equipe monta %d%% mais rápido!" % \
+            int(round((build.slime_speed_multiplier() - 1.0) * 100.0))
+    elif chosen_id == "combo_eterno":
+        message_label.text = "◆ Combo Eterno: janela do combo +%ds!" % \
+            int(build.combo_window_bonus())
+    elif chosen_id == "bolso_fundo":
+        message_label.text = "◆ Bolso Fundo: oficina %d%% mais barata!" % \
+            int(round(build.workshop_discount_bonus() * 100.0))
+    elif chosen_id == "espelho_magico":
         _sound("mirror")
         message_label.text = "🪞 Espelho mágico: %d carga(s) — o próximo cubo resolvido paga o dobro!" \
             % build.mirror_charges
@@ -1903,6 +2036,11 @@ func _return_hub() -> void:
         return
     progress.update_record(director.wave_index + 1, director.wallet.solved, best_combo_in_run)
     _record_challenge_if_needed()
+    if director.is_finished():
+        _record_meta_finish(
+            director.phase == WaveRules.Phase.VICTORY)
+    else:
+        _record_meta_partial()
     Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
     get_tree().change_scene_to_file("res://scenes/c12/hub_stage.tscn")
 
@@ -1990,7 +2128,10 @@ func restart_run() -> void:
     if slime_team != null:
         slime_team.begin_run()
         slime_layer.refresh_team()
-    workshop.discount_rate = PhaseCatalog.workshop_discount(String(phase.get("id", "jardim")))
+    _meta_run_recorded = false
+    _meta_partial_recorded = false
+    new_unlocks_run.clear()
+    _apply_mutators()
     routes.begin_run(run_seed)
     fever.begin_run()
     event_scheduler = Mechanics.EventScheduler.new(run_seed)
@@ -2012,11 +2153,13 @@ func restart_run() -> void:
     _hide_routes()
     _hide_workshop()
     director.stability_cap = progress.stability_max()
+    if _has_mutator("combo_selvagem"):
+        director.stability_cap = maxi(40, director.stability_cap - 20)
     director.start_run()
     var phase_time := PhaseCatalog.wave_time_delta(String(phase.get("id", "jardim")))
-    if phase_time != 0.0:
-        director.time_left = maxf(8.0, director.time_left + phase_time)
-        director.wave_start_duration = director.time_left
+    director.time_left = maxf(8.0,
+        (director.time_left + phase_time) * _mutator_time_scale())
+    director.wave_start_duration = director.time_left
     best_combo_in_run = 0
     offers_open = false
     advance_after_offers = false
@@ -2032,6 +2175,13 @@ func restart_run() -> void:
         "Salvamento indisponível: não é seguro começar a partida.")
     _set_summary_visible(false)
     _start_wave_effects()
+    if not active_mutators.is_empty():
+        _sound("mutator")
+        message_label.text = "MUTADORES: %s · +%d%% moedas" % [
+            MetaRules.mutator_summary(active_mutators),
+            int(round(MetaRules.reward_bonus(active_mutators) * 100.0))]
+        if _has_mutator("slimes_famintos") and slime_layer != null:
+            slime_layer.celebrate_all()
     _spawn_one_if_possible()
     _update_hud()
 
@@ -2099,6 +2249,8 @@ func _spawn_actor(ticket: Dictionary, p: Vector2, opts: Dictionary = {}) -> void
         scale_size *= 1.42
     if bool(opts.get("child", false)):
         scale_size = 1.28
+    if _has_mutator("kubos_gigantes") and not bool(opts.get("child", false)):
+        scale_size *= 1.25
     cube.scale = Vector3.ONE * scale_size
     if kind == "master4" or kind == "master5":
         cube.position.y = float(cube.call("visual_height")) * scale_size * 0.5
@@ -2107,6 +2259,8 @@ func _spawn_actor(ticket: Dictionary, p: Vector2, opts: Dictionary = {}) -> void
     root.add_child(cube)
     # Two distinct challenges, no HP: 2-4 legal inverses vs 5-8.
     var depth := director.scramble_depth(kind, id, build.reinforced_reduction())
+    if _has_mutator("kubos_gigantes"):
+        depth += 2
     if bool(opts.get("child", false)):
         depth = 2 + (id % 2)
     cube.scramble_now(depth, run_seed + 1000 + id * 73 + director.wave_index * 109)
@@ -2174,6 +2328,9 @@ func _spawn_actor(ticket: Dictionary, p: Vector2, opts: Dictionary = {}) -> void
     }
     if Mechanics.shield_active(kind, director.wave_index):
         var shield := Mechanics.Shield.new()
+        shield.clicks_required = 5 \
+            if _has_mutator("escudos_reforcados") \
+            else Mechanics.SHIELD_CLICKS
         var dome := MeshInstance3D.new()
         dome.name = "ShieldDome"
         var dome_mesh := SphereMesh.new()
@@ -2213,7 +2370,7 @@ func _spawn_actor(ticket: Dictionary, p: Vector2, opts: Dictionary = {}) -> void
         root.add_child(shield_rim)
         actor_data["shield_rim"] = shield_rim
         var shield_pips: Array = []
-        for n in range(Mechanics.SHIELD_CLICKS):
+        for n in range(shield.clicks_required):
             var pip := MeshInstance3D.new()
             pip.name = "ShieldPip%d" % n
             var pip_mesh := SphereMesh.new()
@@ -2221,13 +2378,15 @@ func _spawn_actor(ticket: Dictionary, p: Vector2, opts: Dictionary = {}) -> void
             pip_mesh.height = 0.22
             pip.mesh = pip_mesh
             pip.material_override = rim_material
-            pip.position = Vector3(-0.34 + 0.34 * n, cube.position.y + 1.28, -0.42)
+            pip.position = Vector3(
+                -0.17 * float(shield.clicks_required - 1) + 0.34 * n,
+                cube.position.y + 1.28, -0.42)
             pip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
             root.add_child(pip)
             shield_pips.append(pip)
         actor_data["shield_pips"] = shield_pips
         var crack_nodes: Array = []
-        for n in range(Mechanics.SHIELD_CLICKS):
+        for n in range(shield.clicks_required):
             var crack := MeshInstance3D.new()
             crack.name = "ShieldCrack%d" % n
             var crack_mesh := BoxMesh.new()
@@ -2256,7 +2415,8 @@ func _spawn_actor(ticket: Dictionary, p: Vector2, opts: Dictionary = {}) -> void
     if Mechanics.fugitive_active(kind, director.wave_index):
         _hint("fugitivo", "Dourado fugitivo! Clique nele para travar por 4s e resolver.")
     if Mechanics.shield_active(kind, director.wave_index):
-        _hint("escudo", "Blindado com escudo! 3 cliques rápidos quebram a proteção.")
+        _hint("escudo", "Blindado com escudo! %d cliques rápidos quebram a proteção." % \
+            (5 if _has_mutator("escudos_reforcados") else 3))
     if Mechanics.splits(kind, director.wave_index):
         _hint("divisao", "Mestre/Titã do Ato 2 se divide em 2 cubinhos ao resolver!")
     _sound("elite" if kind in ["elite", "armored", "master4", "master5"] else ("coins" if kind == "golden" else "spawn"))
@@ -2629,9 +2789,9 @@ func solve_actor_move(id: int) -> void:
         else:
             _sound("shield_crack")
             _spark(item["root"].position + Vector3(0, cube.position.y, 0),
-                "hit", "RACHOU %d/%d" % [shield.cracks, Mechanics.SHIELD_CLICKS])
+                "hit", "RACHOU %d/%d" % [shield.cracks, shield.clicks_required])
             message_label.text = "Escudo rachando: %d/%d cliques — não pare!" % [
-                shield.cracks, Mechanics.SHIELD_CLICKS]
+                shield.cracks, shield.clicks_required]
         _update_hud()
         return
     if Mechanics.fugitive_active(String(item["kind"]), director.wave_index) \
@@ -2649,7 +2809,8 @@ func solve_actor_move(id: int) -> void:
         return
     action_locked = true
     action_cooldown = maxf(0.16,
-        ACTION_INTERVAL * (1.0 - 0.08 * build.rank("pulso_agil")
+        ACTION_INTERVAL * (1.25 if _has_mutator("mao_lenta") else 1.0)
+        * (1.0 - 0.08 * build.rank("pulso_agil")
             - progress.cooldown_reduction() - workshop.cooldown_reduction()))
     var grant_extra_move := build.record_action_bonus_move()
     if is_instance_valid(hand):
@@ -2777,11 +2938,17 @@ func _resolve_solved_actor(id: int, chain_depth: int) -> void:
     director.money_modifier = minf(1.5, build.money_bonus(combo_streak)
         + progress.coin_bonus() + workshop.coin_bonus()
         + routes.coin_bonus(director.wave_index) + fever.coin_bonus()
-        + PhaseCatalog.coin_bonus(String(phase.get("id", "jardim"))))
+        + PhaseCatalog.coin_bonus(String(phase.get("id", "jardim")))
+        + MetaRules.reward_bonus(active_mutators))
     var reward: Dictionary = director.resolve_cube(id)
     if reward.is_empty():
         return
     item["awarded"] = true
+    if _has_mutator("relogio_apertado"):
+        var xp_extra := int(round(float(reward["xp"]) * 0.30))
+        if xp_extra > 0:
+            director.wallet.xp += xp_extra
+            reward["xp"] = int(reward["xp"]) + xp_extra
     build.register_xp(director.wallet.xp)
     # Completing a contract increases THIS cube's payout atomically:
     # one credit_cube transaction means no second bonus payout.
@@ -3024,6 +3191,8 @@ func _finish_wave() -> void:
     if director.is_finished():
         build.discard_pending()
         _record_challenge_if_needed()
+        _record_meta_finish(
+            director.phase == WaveRules.Phase.VICTORY)
     summary_title.text = "DERROTA" if director.phase == WaveRules.Phase.DEFEAT else (
         "VITÓRIA! 10 ONDAS!" if director.phase == WaveRules.Phase.VICTORY else "ONDA CONCLUÍDA"
     )
@@ -3037,6 +3206,19 @@ func _finish_wave() -> void:
         summary["spawned"], summary["unresolved"], summary["unseen"],
         summary["stability"], summary["penalty"], summary["coins"], summary["xp"], build.offers_taken
     ]
+    if not active_mutators.is_empty():
+        summary_body.text += "\nMutadores: %s · +%d%% moedas" % [
+            MetaRules.mutator_summary(active_mutators),
+            int(round(MetaRules.reward_bonus(active_mutators) * 100.0))]
+    if director.is_finished() and not new_unlocks_run.is_empty():
+        var unlock_names: Array[String] = []
+        for unlock_id in new_unlocks_run:
+            var entry: Dictionary = MetaRules.unlock_by_id(unlock_id)
+            if not entry.is_empty():
+                unlock_names.append(String(entry["name"]))
+        summary_body.text += "\n★ DESBLOQUEOU: %s (celebração na hub!)" % \
+            " · ".join(unlock_names)
+        _sound("unlock")
     if bool(summary.get("act_break", false)) and director.phase == WaveRules.Phase.BETWEEN:
         summary_body.text += "\nMini-chefe vencido! Respiro do Ato 2: +%d estabilidade." % \
             int(summary.get("healed", 0))
@@ -3061,7 +3243,8 @@ func _start_next_wave() -> void:
     _hide_workshop()
     var delta_time: float = workshop.next_wave_time() + routes.time_delta(director.wave_index) \
         + PhaseCatalog.wave_time_delta(String(phase.get("id", "jardim")))
-    director.time_left = maxf(8.0,director.time_left + delta_time)
+    director.time_left = maxf(8.0,
+        (director.time_left + delta_time) * _mutator_time_scale())
     director.wave_start_duration = director.time_left
     var delta_stability: int = routes.stability_delta(director.wave_index)
     director.stability = clampi(director.stability + delta_stability,1,director.stability_cap)
@@ -3160,11 +3343,20 @@ func _update_hud() -> void:
             fever_bar.value = fever.seconds_left()
         else:
             fever_label.text = "◆ COMBO x%d" % fever.streak
-            fever_hint.text = "%d/4 FEVER" % fever.progress_to_fever()
-            fever_bar.max_value = FeverEngine.START_AT
+            fever_hint.text = "%d/%d FEVER" % [fever.progress_to_fever(),
+                fever.start_at]
+            fever_bar.max_value = fever.start_at
             fever_bar.value = fever.progress_to_fever()
         if _fever_styled != fever.active():
             _style_fever_panel(fever.active())
+    if mutator_panel != null:
+        mutator_panel.visible = not active_mutators.is_empty() \
+            and director.phase == WaveRules.Phase.RUNNING
+        if mutator_panel.visible:
+            mutator_label.text = "MUTADOR  %s  ·  +%d%%" % [
+                MetaRules.mutator_summary(active_mutators),
+                int(round(MetaRules.reward_bonus(active_mutators)
+                    * 100.0))]
     if route_status != null:
         var name: String = routes.name_of_active(director.wave_index)
         route_status.visible = not name.is_empty() and director.phase == WaveRules.Phase.RUNNING
@@ -3191,6 +3383,17 @@ func _update_hud() -> void:
         lines.append("Recompensas: Dourado 32 · Blindado 30")
         lines.append("Mestre 4×4 68 · Titã 5×5 110 moedas")
         lines.append("10 ondas em 2 atos · mini-chefe na 5, chefe final na 10")
+        if not active_mutators.is_empty():
+            lines.append("Mutadores: %s (+%d%% moedas)" % [
+                MetaRules.mutator_summary(active_mutators),
+                int(round(MetaRules.reward_bonus(active_mutators)
+                    * 100.0))])
+            for mutator_id in active_mutators:
+                var mutator_entry: Dictionary = \
+                    MetaRules.mutator_by_id(mutator_id)
+                lines.append("  %s — %s" % [
+                    String(mutator_entry.get("name", "")),
+                    String(mutator_entry.get("detail", ""))])
         if not current_event.is_empty():
             lines.append("Evento da onda: %s" % String(
                 Mechanics.EVENT_INFO[current_event]["title"]))
@@ -3213,7 +3416,8 @@ func _update_hud() -> void:
                 and item.has("shield") \
                 and not (item["shield"] as Mechanics.Shield).broken:
             target_label.text += "  ·  ESCUDO %d/%d" % [
-                (item["shield"] as Mechanics.Shield).cracks, Mechanics.SHIELD_CLICKS]
+                (item["shield"] as Mechanics.Shield).cracks,
+                (item["shield"] as Mechanics.Shield).clicks_required]
         elif Mechanics.fugitive_active(String(item["kind"]), director.wave_index):
             target_label.text += "  ·  TRAVADO!" if animation_clock < \
                 float(item.get("locked_until", 0.0)) else "  ·  FUGE! Clique p/ travar"

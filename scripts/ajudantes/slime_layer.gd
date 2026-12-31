@@ -14,6 +14,8 @@ var on_event: Callable      # (evento, slime_index, cube_id)
 var juice: Node
 var camera: Camera3D
 var reduced_particles := false
+## Pacote 3: mutador Slimes Famintos + carta Fome de Slime.
+var assemble_speed_multiplier := 1.0
 
 var team: RefCounted
 var _clock := 0.0
@@ -435,7 +437,8 @@ func _assemble(index: int, visual: Dictionary, actors: Dictionary,
         fever_active: bool, playing: bool, delta: float) -> void:
     if not playing or team.is_sleeping(index):
         return
-    var interval := Rules.turn_interval(team.level(index), fever_active)
+    var interval := Rules.turn_interval(team.level(index), fever_active) \
+        / maxf(0.1, assemble_speed_multiplier)
     for entry in visual["carried"]:
         var cube_id := int(entry["id"])
         if not actors.has(cube_id):

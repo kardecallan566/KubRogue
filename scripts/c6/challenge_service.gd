@@ -13,6 +13,9 @@ var run_seed := 2026
 var serial := 0
 var recorded_serial := -1
 var run_started := false
+## Pacote 3: mutadores escolhidos na hub para esta run (normal: ate 2
+## selecionados; diario: o mutador do dia). A cena le daqui.
+var active_mutators: Array[String] = []
 var last_error := ""
 var record_writable := true
 
@@ -97,6 +100,13 @@ func select_mode(mode: String, date_override: String = "") -> bool:
     active_date = date_text if mode == "daily" else ""
     run_started = false
     return true
+
+func set_mutators(ids: Array) -> void:
+    active_mutators.clear()
+    for item in ids:
+        var id := String(item)
+        if active_mutators.size() < 2 and not active_mutators.has(id):
+            active_mutators.append(id)
 
 func begin_run() -> int:
     # The daily identity is captured at the hub, not recalculated at midnight.

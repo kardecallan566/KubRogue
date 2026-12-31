@@ -9,7 +9,10 @@ const CATEGORIES := {
     "olhar_cubista":"#89bae3", "mao_paciente":"#71ccab",
     "chuva_moedas":"#5ec8d8", "mao_dupla":"#e76f51",
     "congelar_tempo":"#48cae4", "cubo_bomba":"#7b2cbf",
-    "ima_cubos":"#ef476f", "espelho_magico":"#f15bb5"
+    "ima_cubos":"#ef476f", "espelho_magico":"#f15bb5",
+    # Pacote 3: cartas da trilha de desbloqueios.
+    "fome_slime":"#3fe06a", "combo_eterno":"#ff8a3d",
+    "bolso_fundo":"#d9a441"
 }
 var skill_id := "pulso_agil"
 
@@ -167,4 +170,36 @@ func _draw() -> void:
             for star in [Vector2(13,16),Vector2(52,22),Vector2(48,44)]:
                 _line(star+Vector2(0,-5),star+Vector2(0,5),2.4,Color("#ffe9a8"))
                 _line(star+Vector2(-5,0),star+Vector2(5,0),2.4,Color("#ffe9a8"))
+        "fome_slime":
+            # Slime gelatinoso com kubinho dentro e boca aberta.
+            var blob: Array = []
+            for step in range(24):
+                var blob_angle := PI * float(step) / 23.0
+                blob.append(Vector2(32, 46) + Vector2(
+                    cos(blob_angle) * 19, -sin(blob_angle) * 24))
+            _poly(blob, Color("#7df0a0", 0.85))
+            _poly([Vector2(25,34),Vector2(39,34),Vector2(39,46),
+                Vector2(25,46)], Color("#ffd23f"))
+            _line(Vector2(32,34), Vector2(32,46), 2.2)
+            _line(Vector2(25,40), Vector2(39,40), 2.2)
+            draw_circle(Vector2(24,28), 3.2, INK)
+            draw_circle(Vector2(40,28), 3.2, INK)
+            draw_arc(Vector2(32,31), 6, 0.15*PI, 0.85*PI, 16, INK, 2.6, true)
+        "combo_eterno":
+            # Infinito em chamas do combo que nao acaba.
+            draw_arc(Vector2(22,32), 10, 0, TAU, 32, Color("#ff6b35"), 5, true)
+            draw_arc(Vector2(42,32), 10, 0, TAU, 32, Color("#ffb703"), 5, true)
+            for flame in [Vector2(22,16), Vector2(42,16), Vector2(32,20)]:
+                _poly([flame+Vector2(-4,6), flame+Vector2(0,-7),
+                    flame+Vector2(4,6)], Color("#ff9d2e"))
+        "bolso_fundo":
+            # Bolso fundo com moedas saindo.
+            _poly([Vector2(18,24),Vector2(46,24),Vector2(42,52),
+                Vector2(22,52)], Color("#8a5a2b"))
+            _poly([Vector2(18,24),Vector2(46,24),Vector2(44,34),
+                Vector2(20,34)], Color("#a9713a"))
+            for coin_pos in [Vector2(26,17), Vector2(38,14)]:
+                draw_circle(coin_pos, 6.5, Color("#ffd23f"))
+                draw_arc(coin_pos, 6.5, 0, TAU, 24, Color("#b8860b"), 2, true)
+                draw_circle(coin_pos, 2.2, Color("#fff3b0"))
     draw_set_transform(Vector2.ZERO,0.0,Vector2.ONE)
